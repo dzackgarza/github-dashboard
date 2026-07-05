@@ -18,7 +18,20 @@ function tempPath(prefix: string) {
 }
 
 function git(cwd: string, args: string[]) {
-  return execFileSync("git", args, { cwd, encoding: "utf8" }).trim();
+  const gitEnv = { ...process.env };
+  for (const key of [
+    "GIT_ALTERNATE_OBJECT_DIRECTORIES",
+    "GIT_CONFIG_PARAMETERS",
+    "GIT_CONFIG_COUNT",
+    "GIT_DIR",
+    "GIT_INDEX_FILE",
+    "GIT_OBJECT_DIRECTORY",
+    "GIT_PREFIX",
+    "GIT_WORK_TREE",
+  ]) {
+    delete gitEnv[key];
+  }
+  return execFileSync("git", args, { cwd, encoding: "utf8", env: gitEnv }).trim();
 }
 
 function configureGit(cwd: string) {

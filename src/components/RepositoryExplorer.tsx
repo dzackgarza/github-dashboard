@@ -196,7 +196,7 @@ export default function RepositoryExplorer({ panelParams }: RepositoryExplorerPr
     return () => {
       cancelled = true;
     };
-  }, [selectedRepo]);
+  }, [selectedRepoFullName, selectedRepo?.owner.login, selectedRepo?.name]);
 
   useEffect(() => {
     if (!activeProjectDashboard) {

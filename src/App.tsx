@@ -118,13 +118,13 @@ function DockviewIssueWrapper({ params, api }: IDockviewPanelProps<{ owner?: str
         try {
           const res = await fetch(`/api/github/repos/${params.owner}/${params.repoName}/issues/${params.number}`);
           if (!res.ok) {
-            return;
+            throw new Error(`Issue refresh failed with ${res.status}`);
           }
           const data = await res.json() as Issue;
           setIssue(data);
           api.updateParameters({ data });
         } catch (err) {
-          console.error("Failed to refresh issue summary", err);
+          setLoadError(`Failed to refresh issue #${params.number}: ${err instanceof Error ? err.message : String(err)}`);
         }
       }}
     />

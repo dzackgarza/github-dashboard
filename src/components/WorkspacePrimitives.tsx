@@ -154,7 +154,7 @@ export function RepoCard({
       </div>
 
       <div className="space-y-3 pt-3 border-t border-[#3e3e3e]/60">
-        <div className="grid grid-cols-2 gap-2 text-[10px] font-mono text-gray-500">
+        <div data-testid="repo-card-metadata" className="grid grid-cols-2 gap-2 text-[10px] font-mono text-gray-500">
           <span>
             Issues: <strong className="text-gray-300">{repo.open_issues_count ?? 0}</strong>
           </span>

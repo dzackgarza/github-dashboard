@@ -5,7 +5,9 @@ build:
     npm run build
 
 test:
-    @just -f ~/ai-review-ci/justfiles/bun.just -d . test
+    bun run lint
+    bun run test:unit
+    bun run test:e2e
 
 test-ci:
-    @just -f ~/ai-review-ci/justfiles/bun.just -d . test-ci
+    @just test

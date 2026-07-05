@@ -50,9 +50,24 @@ const IGNORED_DIRECTORIES = new Set([
 ]);
 
 function runGit(cwd: string, args: string[]): string {
+  const gitEnv = { ...process.env };
+  for (const key of [
+    "GIT_ALTERNATE_OBJECT_DIRECTORIES",
+    "GIT_CONFIG_PARAMETERS",
+    "GIT_CONFIG_COUNT",
+    "GIT_DIR",
+    "GIT_INDEX_FILE",
+    "GIT_OBJECT_DIRECTORY",
+    "GIT_PREFIX",
+    "GIT_WORK_TREE",
+  ]) {
+    delete gitEnv[key];
+  }
+
   return execFileSync("git", args, {
     cwd,
     encoding: "utf8",
+    env: gitEnv,
     stdio: ["ignore", "pipe", "pipe"],
   }).trim();
 }

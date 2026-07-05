@@ -298,7 +298,6 @@ function addLog(repo: string, type: SyncLog["type"], message: string) {
   if (syncLogs.length > 200) {
     syncLogs.pop();
   }
-  return void 0;
 }
 
 async function githubFetch<T>(urlPath: string, etagKey?: string): Promise<{ data: T | undefined; status: number; headers: Headers }> {
@@ -357,7 +356,7 @@ async function githubWrite<T>(method: "PUT" | "DELETE", urlPath: string, body: u
   };
 }
 
-async function githubGraphql<T>(query: string, variables: Record<string, string>): Promise<T> {
+async function githubGraphql<T>(query: string, variables: Record<string, unknown>): Promise<T> {
   const response = await fetch("https://api.github.com/graphql", {
     method: "POST",
     headers: {
@@ -376,10 +375,11 @@ async function githubGraphql<T>(query: string, variables: Record<string, string>
   if (remaining) globalRateLimit.remaining = Number(remaining);
   if (reset) globalRateLimit.reset = Number(reset);
 
-  const payload = await response.json() as GraphqlEnvelope<T>;
   if (!response.ok) {
-    throw new Error(`GitHub GraphQL request failed with status ${response.status}.`);
+    const errorText = await response.text();
+    throw new Error(`GitHub GraphQL request failed with status ${response.status}: ${errorText}`);
   }
+  const payload = await response.json() as GraphqlEnvelope<T>;
   if (payload.errors && payload.errors.length > 0) {
     throw new Error(`GitHub GraphQL request failed: ${payload.errors.map((error) => error.message).join("; ")}`);
   }
@@ -492,17 +492,18 @@ async function fetchBranchHeadCommits(fullName: string): Promise<BranchHeadCommi
   return branches;
 }
 
-function latestCommitTimestamp(branches: BranchHeadCommit[], fullName: string): string {
-  // An active (non-archived) repository always exposes at least its default branch head.
-  // A zero-branch active repo is an empty, never-pushed repository; treat it as a loud
-  // invariant violation rather than leaking a nullable timestamp into the workspace sort.
-  assert(branches.length > 0, `Active repository ${fullName} reported zero branch heads.`);
+function parseGithubTimestamp(value: string, context: string): number {
+  const parsed = Date.parse(value);
+  assert(!Number.isNaN(parsed), `${context} has an invalid timestamp.`);
+  return parsed;
+}
 
-  const timestamps = branches.map((branch) => {
-    const parsed = Date.parse(branch.commit.date);
-    assert(!Number.isNaN(parsed), `Branch ${branch.name} in ${fullName} has an invalid commit date.`);
-    return parsed;
-  });
+function latestCommitTimestamp(branches: BranchHeadCommit[], fullName: string, emptyRepoFallbackDate: string): string {
+  if (branches.length === 0) {
+    return new Date(parseGithubTimestamp(emptyRepoFallbackDate, `Repository ${fullName}`)).toISOString();
+  }
+
+  const timestamps = branches.map((branch) => parseGithubTimestamp(branch.commit.date, `Branch ${branch.name} in ${fullName}`));
   return new Date(Math.max(...timestamps)).toISOString();
 }
 
@@ -537,7 +538,7 @@ async function normalizeRepositoriesForWorkspace(repos: RepositoryFromApi[]): Pr
       const branchHeads = await fetchBranchHeadCommits(repo.full_name);
       return {
         ...repo,
-        latest_commit_at: latestCommitTimestamp(branchHeads, repo.full_name)
+        latest_commit_at: latestCommitTimestamp(branchHeads, repo.full_name, repo.updated_at)
       };
     },
     { concurrency: REPO_ENRICHMENT_CONCURRENCY }
@@ -570,7 +571,6 @@ function cacheCommit<T>(key: string, data: T, headers: Headers): void {
     data,
     lastSynced: new Date().toISOString()
   };
-  return void 0;
 }
 
 function updateCachedRepoTopics(fullName: string, topics: string[]): void {
@@ -586,39 +586,7 @@ function updateCachedRepoTopics(fullName: string, topics: string[]): void {
         cached.data = repos;
         cached.lastSynced = new Date().toISOString();
       }
-      return void 0;
     });
-  return void 0;
-}
-
-// Check GITHUB_TOKEN configuration
-
-// --- MVP control-plane helpers (GraphQL active-work + local checkout scan) ---
-async function githubGraphQL<T>(query: string, variables: Record<string, unknown>): Promise<T> {
-  const response = await fetch("https://api.github.com/graphql", {
-    method: "POST",
-    headers: {
-      Accept: "application/vnd.github+json",
-      Authorization: `bearer ${GITHUB_TOKEN}`,
-      "Content-Type": "application/json",
-      "User-Agent": "GitHub-PR-Issue-Manager-Dashboard"
-    },
-    body: JSON.stringify({ query, variables })
-  });
-
-  const limit = response.headers.get("x-ratelimit-limit");
-  const remaining = response.headers.get("x-ratelimit-remaining");
-  const reset = response.headers.get("x-ratelimit-reset");
-  if (limit) globalRateLimit.limit = parseInt(limit);
-  if (remaining) globalRateLimit.remaining = parseInt(remaining);
-  if (reset) globalRateLimit.reset = parseInt(reset);
-
-  const payload = await response.json();
-  if (!response.ok || payload.errors) {
-    const message = payload.errors?.map((error: { message: string }) => error.message).join("; ") || response.statusText;
-    throw new Error(`GitHub GraphQL request failed: ${message}`);
-  }
-  return payload.data as T;
 }
 
 
@@ -745,7 +713,7 @@ async function fetchRepositoryActiveWork(owner: string, repo: string) {
     }
   `;
 
-  const data = await githubGraphQL<ActiveWorkGraphQLResponse>(query, { owner, repo });
+  const data = await githubGraphql<ActiveWorkGraphQLResponse>(query, { owner, repo });
   if (!data.repository) {
     throw new Error(`GitHub repository ${owner}/${repo} was not found by GraphQL.`);
   }
@@ -832,7 +800,6 @@ app.get("/api/github/repos", asyncHandler(async (_req, res) => {
 
     workspaceRepos.forEach((repo) => {
       syncTimestamps[repo.full_name] = new Date().toISOString();
-      return void 0;
     });
 
     addLog("All Repos list", "SUCCESS", `Fetched ${workspaceRepos.length} repositories from live GitHub API with branch-head commit activity.`);
@@ -1167,7 +1134,7 @@ function classifySecurityEndpoint(
   if (result.status === 403 || result.status === 404) {
     return { configured: false };
   }
-  return void 0;
+  return undefined;
 }
 
 function openCount(state: SecurityClassState): number {
@@ -1207,14 +1174,14 @@ async function loadPrCiStatus(fullName: string, headSha: string): Promise<PrCiSt
   ]);
 
   if (!fetchSucceeded(checksRes)) {
-    return void 0;
+    return undefined;
   }
 
   const dependabot = classifySecurityEndpoint(dependabotRes, "Dependabot security alerts response must be an array.");
   const codeScanning = classifySecurityEndpoint(codeScanningRes, "Code scanning alerts response must be an array.");
   const secretScanning = classifySecurityEndpoint(secretScanningRes, "Secret scanning alerts response must be an array.");
   if (dependabot === undefined || codeScanning === undefined || secretScanning === undefined) {
-    return void 0;
+    return undefined;
   }
 
   return {
@@ -1319,7 +1286,6 @@ app.put("/api/github/repos/:owner/:repo/topics", asyncHandler(async (req, res) =
   topics.forEach((topic) => {
     assert(typeof topic === "string", "Repository topics must be strings.");
     assertValidProjectTopicName(topic);
-    return void 0;
   });
 
   const response = await githubWrite<{ names: string[] }>("PUT", `/repos/${fullName}/topics`, { names: topics });
@@ -1523,7 +1489,6 @@ app.use((err: unknown, _req: Request, res: Response, _next: NextFunction) => {
   const message = err instanceof Error ? err.message : String(err);
   addLog("Server", "ERROR", `Unhandled request failure: ${message}`);
   res.status(500).json({ error: message });
-  return void 0;
 });
 
 async function startServer(): Promise<void> {
@@ -1535,9 +1500,7 @@ async function startServer(): Promise<void> {
 
   app.listen(PORT, "0.0.0.0", () => {
     console.log(`[GitHub PR Dashboard Server] booted clean on http://0.0.0.0:${PORT}`);
-    return void 0;
   });
-  return void 0;
 }
 
 startServer().catch((err: unknown) => {

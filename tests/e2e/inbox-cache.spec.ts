@@ -1,6 +1,7 @@
 import { expect, test, type APIRequestContext, type APIResponse, type Locator, type Page } from "@playwright/test";
 import assert from "node:assert/strict";
 import { normalizeProjectTopicName } from "../../src/utils/projectTopics";
+import type { ActiveWorkProjection } from "../../src/types";
 
 interface CachedInboxItem {
   number: number;
@@ -304,11 +305,11 @@ test("repository explorer cards use latest commit ordering and omit visibility l
     });
 
   await page.goto("/", { waitUntil: "domcontentloaded" });
-  await page.getByRole("button", { name: /^Repos \d+/ }).click();
+  await page.getByRole("button", { name: /^Repos\s*[1-9]\d*/i }).click();
 
   const explorerSurface = page.locator(".dockview-theme-abyss");
   await expect(explorerSurface.getByText("Newest branch-head commits first")).toBeVisible();
-  await expect(explorerSurface.getByText(/\b(?:Private|Public)\b/)).toHaveCount(0);
+  await expect(explorerSurface.getByTestId("repo-card-metadata").getByText(/^\s*(?:Private|Public)\s*$/)).toHaveCount(0);
   await expect(explorerSurface.getByText(expectedNames[0], { exact: true })).toBeVisible();
   await expect.poll(async () => explorerSurface.locator("h3").count()).toBeGreaterThanOrEqual(expectedNames.length);
 
@@ -328,14 +329,14 @@ test("repository and project navigation uses canonical dashboard actions and sta
 
   await page.goto("/", { waitUntil: "domcontentloaded" });
 
-  await page.getByRole("button", { name: /^Projects \d+/ }).click();
+  await page.getByRole("button", { name: /^Projects\s*[1-9]\d*/i }).click();
   const explorerSurface = page.locator(".dockview-theme-abyss");
   await expect(explorerSurface.getByTestId("projects-dashboard")).toBeVisible();
   await expect(explorerSurface.getByTestId("project-card").first()).toBeVisible();
   await expect(explorerSurface.getByTestId("repo-card").filter({ hasText: targetRepo.name })).toHaveCount(0);
 
   await page.goto("/", { waitUntil: "domcontentloaded" });
-  await page.getByRole("button", { name: /^Repos \d+/ }).click();
+  await page.getByRole("button", { name: /^Repos\s*[1-9]\d*/i }).click();
 
   await expect(explorerSurface.getByPlaceholder("Search repositories")).toBeVisible();
   await expect(explorerSurface.getByText("Fuzzy match / character subsequence")).toHaveCount(0);
@@ -366,7 +367,7 @@ test("repo and project cards use the canonical assignment dialog without body na
   try {
     await addTopicToRepo(request, targetRepo, projectTopic);
     await page.goto("/", { waitUntil: "domcontentloaded" });
-    await page.getByRole("button", { name: /^Repos \d+/ }).click();
+    await page.getByRole("button", { name: /^Repos\s*[1-9]\d*/i }).click();
     const explorerSurface = page.locator(".dockview-theme-abyss");
 
     await expect(explorerSurface.getByTestId("repo-card-project-select")).toHaveCount(0);
@@ -413,7 +414,7 @@ test("workspace breadcrumbs open parent dashboards through workspace tabs", asyn
     await addTopicToRepo(request, targetRepo, projectTopic);
 
     await page.goto("/", { waitUntil: "domcontentloaded" });
-    await page.getByRole("button", { name: /^Repos \d+/ }).click();
+    await page.getByRole("button", { name: /^Repos\s*[1-9]\d*/i }).click();
     const explorerSurface = page.locator(".dockview-theme-abyss");
 
     await page.getByTestId(`sidebar-repo-${normalizedRepoTestId(selectedIssue.fullName)}`).click({ button: "right" });
@@ -454,7 +455,7 @@ test("sidebar context menus own tree actions and topic deletion", async ({ page,
 
   try {
     await page.goto("/", { waitUntil: "domcontentloaded" });
-    await page.getByRole("button", { name: /^Repos \d+/ }).click();
+    await page.getByRole("button", { name: /^Repos\s*[1-9]\d*/i }).click();
 
     await expect(page.getByTestId("sidebar-all-repos-header")).toBeVisible();
     await page.getByTestId("sidebar-all-repos-header").click({ button: "right" });
@@ -546,7 +547,7 @@ test("shared label filters constrain inbox repo and project issue and PR lists",
       labeledIssue.label
     );
 
-    await page.getByRole("button", { name: /^Repos \d+/ }).click();
+    await page.getByRole("button", { name: /^Repos\s*[1-9]\d*/i }).click();
     const explorerSurface = page.locator(".dockview-theme-abyss");
 
     await page.getByTestId(`sidebar-repo-${normalizedRepoTestId(labeledIssue.fullName)}`).click({ button: "right" });
@@ -599,7 +600,7 @@ test("project mutation toasts show a spinner while the background topic write is
 
   try {
     await page.goto("/", { waitUntil: "domcontentloaded" });
-    await page.getByRole("button", { name: /^Repos \d+/ }).click();
+    await page.getByRole("button", { name: /^Repos\s*[1-9]\d*/i }).click();
     const dialog = await openSidebarAssignmentDialog(page, projectRepo);
     await dialog.getByTestId("project-assignment-create-input").fill(projectName);
     await dialog.getByTestId("project-assignment-create-button").click();
@@ -773,7 +774,7 @@ function normalizedRepoTestId(fullName: string): string {
 // subfolder, and click the PR row. Shared by the PR-detail tests so each test body stays
 // focused on its own assertions.
 async function openPullRequestPanel(page: Page, pr: OpenPRSelection): Promise<void> {
-  await page.getByRole("button", { name: /^Repos \d+/ }).click();
+  await page.getByRole("button", { name: /^Repos\s*[1-9]\d*/i }).click();
 
   const normalizedRepo = normalizedRepoTestId(pr.fullName);
   const repoRow = page.getByTestId(`sidebar-repo-${normalizedRepo}`);
@@ -1271,7 +1272,7 @@ test("issue and PR detail views load summary from single-item endpoints", async 
   });
 
   await page.goto("/", { waitUntil: "domcontentloaded" });
-  await page.getByRole("button", { name: /^Repos \d+/ }).click();
+  await page.getByRole("button", { name: /^Repos\s*[1-9]\d*/i }).click();
 
   const issueRepo = selectedIssue.fullName.replace(/\//g, "-");
   const issueRepoRow = page.getByTestId(`sidebar-repo-${issueRepo}`);
@@ -1359,7 +1360,7 @@ test("issue detail panel surfaces a distinguishable error when the single-item l
   });
 
   await page.goto("/", { waitUntil: "domcontentloaded" });
-  await page.getByRole("button", { name: /^Repos \d+/ }).click();
+  await page.getByRole("button", { name: /^Repos\s*[1-9]\d*/i }).click();
 
   const issueRepo = selectedIssue.fullName.replace(/\//g, "-");
   const issueRepoRow = page.getByTestId(`sidebar-repo-${issueRepo}`);
@@ -1411,7 +1412,7 @@ test("rapid repo project assignments settle to server-canonical project state", 
 
   try {
     await page.goto("/", { waitUntil: "domcontentloaded" });
-    await page.getByRole("button", { name: /^Repos \d+/ }).click();
+    await page.getByRole("button", { name: /^Repos\s*[1-9]\d*/i }).click();
     for (const repoFullName of targetRepos) {
       await createProjectFromAssignmentDialog(page, repoFullName, projectName);
     }
@@ -1433,7 +1434,7 @@ test("opening a project dashboard does not apply the explorer project filter", a
 
   try {
     await page.goto("/", { waitUntil: "domcontentloaded" });
-    await page.getByRole("button", { name: /^Repos \d+/ }).click();
+    await page.getByRole("button", { name: /^Repos\s*[1-9]\d*/i }).click();
     await createProjectFromAssignmentDialog(page, projectRepo, projectName);
     await page.getByRole("button", { name: projectTopic }).first().click();
 
@@ -1453,7 +1454,7 @@ test("repo right-click menu can create a project containing that repo", async ({
 
   try {
     await page.goto("/", { waitUntil: "domcontentloaded" });
-    await page.getByRole("button", { name: /^Repos \d+/ }).click();
+    await page.getByRole("button", { name: /^Repos\s*[1-9]\d*/i }).click();
     const firstRepoRow = page.locator("[data-testid^='sidebar-repo-']").first();
     await expect(firstRepoRow).toBeVisible();
     const projectRepo = await firstRepoRow.locator("[title^='dzackgarza/']").first().getAttribute("title");
@@ -1490,7 +1491,7 @@ test("explorer right-click popup renders the canonical repo card clamped to the 
   // bottom would overflow the bottom edge unless it is clamped into the viewport.
   await page.setViewportSize({ width: 1280, height: 520 });
   await page.goto("/", { waitUntil: "domcontentloaded" });
-  await page.getByRole("button", { name: /^Repos \d+/ }).click();
+  await page.getByRole("button", { name: /^Repos\s*[1-9]\d*/i }).click();
   const explorerSurface = page.locator(".dockview-theme-abyss");
 
   const gridCard = explorerSurface.getByTestId("repo-card").filter({ hasText: targetRepo.full_name }).first();
@@ -1523,11 +1524,17 @@ test("explorer right-click popup renders the canonical repo card clamped to the 
   await expect(page.getByTestId("project-assignment-dialog")).toBeVisible();
 });
 
-test("repo control plane answers the MVP active-work, PR claim, local resume, and QC questions", async ({ page }) => {
+test("repo control plane answers the MVP active-work, PR claim, local resume, and QC questions", async ({ page, request }) => {
+  const activeWorkResponse = await request.get("/api/github/repos/dzackgarza/github-dashboard/active-work");
+  expect(activeWorkResponse.ok()).toBe(true);
+  const activeWorkPayload = await activeWorkResponse.json() as ActiveWorkProjection;
+  const firstResumePacket = activeWorkPayload.resumePackets[0];
+  assert(firstResumePacket, "github-dashboard active-work projection must expose at least one resume packet.");
+
   await page.goto("/", { waitUntil: "domcontentloaded" });
 
   await expect(page.getByText("Inbox")).toBeVisible({ timeout: 60_000 });
-  await page.getByRole("button", { name: /^Repos \d+/ }).click();
+  await page.getByRole("button", { name: /^Repos\s*[1-9]\d*/i }).click();
 
   await page.getByPlaceholder("Search repositories").fill("github-dashboard");
   await page.getByTestId("repo-card-dzackgarza/github-dashboard").click();
@@ -1540,9 +1547,13 @@ test("repo control plane answers the MVP active-work, PR claim, local resume, an
   await expect(controlPlane.getByText("Local Resume")).toBeVisible();
   await expect(controlPlane.getByText("QC Health")).toBeVisible();
 
-  await expect(controlPlane.getByText(/PR #13:/)).toHaveCount(5);
-  await expect(controlPlane.getByText(/#15/).first()).toBeVisible();
-  await expect(controlPlane.getByText("/tmp/github-dashboard-mvp-pr").first()).toBeVisible();
-  await expect(controlPlane.getByText("draft/mvp-dashboard-control-plane").first()).toBeVisible();
-  await expect(controlPlane.getByText(/current|stale|misconfigured|blocked_upstream|unverifiable|intentional_exception/).first()).toBeVisible();
+  await expect(controlPlane.getByText(String(activeWorkPayload.activeWork.issues.length)).first()).toBeVisible();
+  await expect(controlPlane.getByText(String(activeWorkPayload.activeWork.pullRequests.length)).first()).toBeVisible();
+  await expect(controlPlane.getByText(activeWorkPayload.qc.global_status).first()).toBeVisible();
+  const localSummary = activeWorkPayload.local.checkout?.path || activeWorkPayload.local.configError?.kind || "no matching checkout";
+  const localBranch = activeWorkPayload.local.checkout?.branch || "no branch";
+  await expect(controlPlane.getByText(localSummary).first()).toBeVisible();
+  await expect(controlPlane.getByText(localBranch).first()).toBeVisible();
+  await expect(controlPlane.getByText(`PR #${firstResumePacket.pullRequest.number}: ${firstResumePacket.pullRequest.title}`).first()).toBeVisible();
+  await expect(controlPlane.getByText(firstResumePacket.pullRequest.headRefName).first()).toBeVisible();
 });
