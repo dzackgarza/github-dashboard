@@ -13,7 +13,8 @@ test:
 
 [private]
 test-ci:
-    @python3 ~/ai-review-ci/scripts/ci-triage.py bun-playwright
+    @just -f ~/ai-review-ci/justfiles/bun.just -d . test-ci
+    @just -f ~/ai-review-ci/justfiles/bun.just -d . app-boot
 
 [private]
 app-boot:

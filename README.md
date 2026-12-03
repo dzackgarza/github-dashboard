@@ -25,7 +25,13 @@ To run type checking and unit tests:
 just test
 ```
 
-For the central QC and Playwright gate:
+The QC recipes use the centrally managed `ai-review-ci` checkout at `~/ai-review-ci`. Provision the locked Playwright browser before running the central QC and browser gate:
+
+```bash
+bunx playwright install chromium
+```
+
+Run the full gate:
 
 ```bash
 QC_ENFORCEMENT=all direnv exec . just test-ci
