@@ -93,3 +93,28 @@ test("project creation refuses empty and invalid topic names", async ({ page }) 
   await expect(dialog.getByRole("alert")).toContainText("Invalid GitHub topic");
   await expect(dialog).toBeVisible();
 });
+
+for (const kind of ["issues", "prs"] as const) {
+  test("opening " + kind + " detail makes only single-item summary requests", async ({ page }) => {
+    await openRepoList(page);
+    const repo = "disabled";
+    const id = "fixture-" + repo;
+    await page.getByTestId("sidebar-repo-" + id).click({ position: { x: 8, y: 8 } });
+    await page.getByTestId("sidebar-subfolder-" + id + "-" + kind).click();
+    const number = kind === "issues" ? 2 : 1;
+    const row = page.getByTestId("sidebar-" + (kind === "prs" ? "pr-" : "issue-") + id + "-" + number);
+    await expect(row).toBeVisible();
+    const path = "/api/github/repos/fixture/" + repo + "/" + kind;
+    const paths: string[] = [];
+    page.on("request", request => {
+      const pathname = new URL(request.url()).pathname;
+      if (pathname === path || pathname === path + "/" + number) {
+        paths.push(pathname);
+      }
+    });
+    await row.click();
+    await expect(page.getByText(kind === "issues" ? "Issue #2" : "Pull Request #1", { exact: true })).toBeVisible();
+    expect(paths).toContain(path + "/" + number);
+    expect(paths).not.toContain(path);
+  });
+}
