@@ -5,7 +5,7 @@ export default function SecurityAlertsPanel({ alerts }: { alerts: SecurityAlerts
   const scanners = [
     { label: "Dependabot alerts", state: alerts.dependabot },
     { label: "Code scanning alerts", state: alerts.codeScanning },
-    { label: "Secret scanning alerts", state: alerts.secretScanning }
+    { label: "Secret scanning alerts", state: alerts.secretScanning },
   ];
   const allEnabled = scanners.every(({ state }) => state.configured);
   return (
@@ -36,7 +36,10 @@ export default function SecurityAlertsPanel({ alerts }: { alerts: SecurityAlerts
             {state.configured ? (
               <span className="font-mono text-gray-200">{state.open}</span>
             ) : (
-              <span className="font-mono text-amber-400" title="Enable this scanner in the repository settings.">
+              <span
+                className="font-mono text-amber-400"
+                title="Enable this scanner in the repository settings."
+              >
                 Not enabled
               </span>
             )}

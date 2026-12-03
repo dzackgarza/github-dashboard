@@ -1,5 +1,12 @@
-import { expect, test, type APIRequestContext, type APIResponse, type Locator, type Page } from "@playwright/test";
 import assert from "node:assert/strict";
+import {
+  type APIRequestContext,
+  type APIResponse,
+  expect,
+  type Locator,
+  type Page,
+  test,
+} from "@playwright/test";
 import { normalizeProjectTopicName } from "../../src/utils/projectTopics";
 
 interface CachedInboxItem {
@@ -144,9 +151,7 @@ interface GitHubRepoTruth {
   archived: boolean;
 }
 
-type SecurityClassState =
-  | { configured: true; open: number }
-  | { configured: false };
+type SecurityClassState = { configured: true; open: number } | { configured: false };
 
 interface PRDetailsResponse {
   ci_status?: {
@@ -187,16 +192,17 @@ function expectedLatestCommitOrder(repos: Repo[]): string[] {
 
 function githubApiHeaders(): Record<string, string> {
   const token = process.env.GITHUB_TOKEN;
-  assert(typeof token === "string" && token.trim().length > 0, "GITHUB_TOKEN is required for live GitHub API truth.");
+  assert(
+    typeof token === "string" && token.trim().length > 0,
+    "GITHUB_TOKEN is required for live GitHub API truth.",
+  );
   return {
     Accept: "application/vnd.github.v3+json",
     Authorization: `Bearer ${token}`,
-    "User-Agent": "GitHub-PR-Issue-Manager-Dashboard"
+    "User-Agent": "GitHub-PR-Issue-Manager-Dashboard",
   };
 }
 
-// Asserts a live GitHub API response succeeded, surfacing the failing status. Centralizing
-// the ok-check keeps multi-step fixture setup helpers free of per-call branch noise.
 function assertResponseOk(response: APIResponse, message: string): void {
   assert(response.ok(), `${message}: HTTP ${response.status()}`);
 }
@@ -223,30 +229,35 @@ function isIssueCommentsPath(pathname: string): boolean {
 
 type ApiCallCounter = "issueSingle" | "issueList" | "issueComments" | "prSingle" | "prList";
 
-// Ordered classifiers mapping an intercepted API path to the counter it increments. The
-// order matters: single-item paths are checked before list paths. Returns undefined for
-// passthrough paths (e.g. /files, /details) that are not counted.
-const API_CALL_CLASSIFIERS: { matches: (pathname: string) => boolean; counter: ApiCallCounter }[] = [
-  { matches: isIssueSinglePath, counter: "issueSingle" },
-  { matches: isIssueListPath, counter: "issueList" },
-  { matches: isIssueCommentsPath, counter: "issueComments" },
-  { matches: isPullSinglePath, counter: "prSingle" },
-  { matches: isPullListPath, counter: "prList" }
-];
+const API_CALL_CLASSIFIERS: { matches: (pathname: string) => boolean; counter: ApiCallCounter }[] =
+  [
+    { matches: isIssueSinglePath, counter: "issueSingle" },
+    { matches: isIssueListPath, counter: "issueList" },
+    { matches: isIssueCommentsPath, counter: "issueComments" },
+    { matches: isPullSinglePath, counter: "prSingle" },
+    { matches: isPullListPath, counter: "prList" },
+  ];
 
 function classifyApiCallPath(pathname: string): ApiCallCounter | undefined {
   return API_CALL_CLASSIFIERS.find(({ matches }) => matches(pathname))?.counter;
 }
 
-test("repos endpoint exposes latest branch-head commit activity and sorts newest first", async ({ request }) => {
-  const reposPayload = await (await request.get("/api/github/repos")).json() as ReposResponse;
-  const githubReposResponse = await request.get("https://api.github.com/user/repos?per_page=100&sort=updated", {
-    headers: githubApiHeaders()
-  });
+test("repos endpoint exposes latest branch-head commit activity and sorts newest first", async ({
+  request,
+}) => {
+  const reposPayload = (await (await request.get("/api/github/repos")).json()) as ReposResponse;
+  const githubReposResponse = await request.get(
+    "https://api.github.com/user/repos?per_page=100&sort=updated",
+    {
+      headers: githubApiHeaders(),
+    },
+  );
   if (!githubReposResponse.ok()) {
-    throw new Error(`GitHub repository truth request failed with HTTP ${githubReposResponse.status()}.`);
+    throw new Error(
+      `GitHub repository truth request failed with HTTP ${githubReposResponse.status()}.`,
+    );
   }
-  const githubRepos = await githubReposResponse.json() as GitHubRepoTruth[];
+  const githubRepos = (await githubReposResponse.json()) as GitHubRepoTruth[];
   const expectedActiveRepoNames = githubRepos
     .filter((repo) => !repo.archived)
     .map((repo) => repo.full_name)
@@ -256,40 +267,59 @@ test("repos endpoint exposes latest branch-head commit activity and sorts newest
     .sort((left, right) => left.localeCompare(right));
 
   expect(indexedRepoNames).toEqual(expectedActiveRepoNames);
-  expect(reposPayload.repos.filter((repo) => repo.archived).map((repo) => repo.full_name)).toEqual([]);
+  expect(reposPayload.repos.filter((repo) => repo.archived).map((repo) => repo.full_name)).toEqual(
+    [],
+  );
 
   const indexedRepoNameSet = new Set(indexedRepoNames);
-  const projectReposOutsideIndex = [...new Set(reposPayload.projectTags.flatMap((tag) => tag.repos))]
+  const projectReposOutsideIndex = [
+    ...new Set(reposPayload.projectTags.flatMap((tag) => tag.repos)),
+  ]
     .filter((fullName) => !indexedRepoNameSet.has(fullName))
     .sort((left, right) => left.localeCompare(right));
   expect(projectReposOutsideIndex).toEqual([]);
 
   if (reposPayload.repos.length < 2) {
-    throw new Error("At least two live repositories are required to prove Explorer activity sorting.");
+    throw new Error(
+      "At least two live repositories are required to prove Explorer activity sorting.",
+    );
   }
 
   reposPayload.repos.forEach(sortableLatestCommit);
 
-  expect(reposPayload.repos.map((repo) => repo.full_name)).toEqual(expectedLatestCommitOrder(reposPayload.repos));
+  expect(reposPayload.repos.map((repo) => repo.full_name)).toEqual(
+    expectedLatestCommitOrder(reposPayload.repos),
+  );
 
   const witness = reposPayload.repos.find((repo) => repo.latest_commit_at !== null);
   if (!witness) {
-    throw new Error("No live repository with branch-head commits was available to prove latest commit activity.");
+    throw new Error(
+      "No live repository with branch-head commits was available to prove latest commit activity.",
+    );
   }
   const [owner, name] = witness.full_name.split("/");
-  const branchesPayload = await (await request.get(`/api/github/repos/${owner}/${name}/branches`)).json() as BranchSummary[];
+  const branchesPayload = (await (
+    await request.get(`/api/github/repos/${owner}/${name}/branches`)
+  ).json()) as BranchSummary[];
   if (branchesPayload.length === 0) {
-    throw new Error(`Repository ${witness.full_name} has no branches to prove latest commit activity.`);
+    throw new Error(
+      `Repository ${witness.full_name} has no branches to prove latest commit activity.`,
+    );
   }
 
   const latestBranchHeadCommit = Math.max(
-    ...branchesPayload.map((branch) => parseTimestamp(`${witness.full_name}/${branch.name}`, branch.commit.date))
+    ...branchesPayload.map((branch) =>
+      parseTimestamp(`${witness.full_name}/${branch.name}`, branch.commit.date),
+    ),
   );
   expect(sortableLatestCommit(witness)).toBe(latestBranchHeadCommit);
 });
 
-test("repository explorer cards use latest commit ordering and omit visibility labels", async ({ page, request }) => {
-  const reposPayload = await (await request.get("/api/github/repos")).json() as ReposResponse;
+test("repository explorer cards use latest commit ordering and omit visibility labels", async ({
+  page,
+  request,
+}) => {
+  const reposPayload = (await (await request.get("/api/github/repos")).json()) as ReposResponse;
   if (reposPayload.repos.length < 2) {
     throw new Error("At least two live repositories are required to prove Explorer card ordering.");
   }
@@ -298,7 +328,9 @@ test("repository explorer cards use latest commit ordering and omit visibility l
     .map((fullName) => {
       const repo = reposPayload.repos.find((item) => item.full_name === fullName);
       if (!repo) {
-        throw new Error(`Expected repository ${fullName} was not present in the live repo payload.`);
+        throw new Error(
+          `Expected repository ${fullName} was not present in the live repo payload.`,
+        );
       }
       return repo.name;
     });
@@ -310,7 +342,9 @@ test("repository explorer cards use latest commit ordering and omit visibility l
   await expect(explorerSurface.getByText("Newest branch-head commits first")).toBeVisible();
   await expect(explorerSurface.getByText(/\b(?:Private|Public)\b/)).toHaveCount(0);
   await expect(explorerSurface.getByText(expectedNames[0], { exact: true })).toBeVisible();
-  await expect.poll(async () => explorerSurface.locator("h3").count()).toBeGreaterThanOrEqual(expectedNames.length);
+  await expect
+    .poll(async () => explorerSurface.locator("h3").count())
+    .toBeGreaterThanOrEqual(expectedNames.length);
 
   const visibleCardNames = (await explorerSurface.locator("h3").allTextContents())
     .map((text) => text.trim())
@@ -319,9 +353,13 @@ test("repository explorer cards use latest commit ordering and omit visibility l
   expect(visibleCardNames).toEqual(expectedNames);
 });
 
-test("repository and project navigation uses canonical dashboard actions and standard copy", async ({ page, request }) => {
-  const reposPayload = await (await request.get("/api/github/repos")).json() as ReposResponse;
-  const targetRepo = reposPayload.repos.find((repo) => repo.latest_commit_at !== null) ?? reposPayload.repos[0];
+test("repository and project navigation uses canonical dashboard actions and standard copy", async ({
+  page,
+  request,
+}) => {
+  const reposPayload = (await (await request.get("/api/github/repos")).json()) as ReposResponse;
+  const targetRepo =
+    reposPayload.repos.find((repo) => repo.latest_commit_at !== null) ?? reposPayload.repos[0];
   if (!targetRepo) {
     throw new Error("At least one live repository is required to prove repository navigation.");
   }
@@ -332,7 +370,9 @@ test("repository and project navigation uses canonical dashboard actions and sta
   const explorerSurface = page.locator(".dockview-theme-abyss");
   await expect(explorerSurface.getByTestId("projects-dashboard")).toBeVisible();
   await expect(explorerSurface.getByTestId("project-card").first()).toBeVisible();
-  await expect(explorerSurface.getByTestId("repo-card").filter({ hasText: targetRepo.name })).toHaveCount(0);
+  await expect(
+    explorerSurface.getByTestId("repo-card").filter({ hasText: targetRepo.name }),
+  ).toHaveCount(0);
 
   await page.goto("/", { waitUntil: "domcontentloaded" });
   await page.getByRole("button", { name: /^Repos \d+/ }).click();
@@ -342,7 +382,9 @@ test("repository and project navigation uses canonical dashboard actions and sta
 
   const firstRepoCard = explorerSurface.locator("[data-testid='repo-card']").first();
   await expect(firstRepoCard).toBeVisible();
-  await expect(firstRepoCard.getByRole("button", { name: /^Open repository dashboard/ })).toBeVisible();
+  await expect(
+    firstRepoCard.getByRole("button", { name: /^Open repository dashboard/ }),
+  ).toBeVisible();
   await expect(firstRepoCard.getByRole("img")).toHaveCount(0);
 
   await firstRepoCard.getByRole("button", { name: /^Open repository dashboard/ }).click();
@@ -354,8 +396,11 @@ test("repository and project navigation uses canonical dashboard actions and sta
   await expect(explorerSurface.getByText(/^Branches \(/)).toBeVisible();
 });
 
-test("repo and project cards use the canonical assignment dialog without body navigation", async ({ page, request }) => {
-  const reposPayload = await (await request.get("/api/github/repos")).json() as ReposResponse;
+test("repo and project cards use the canonical assignment dialog without body navigation", async ({
+  page,
+  request,
+}) => {
+  const reposPayload = (await (await request.get("/api/github/repos")).json()) as ReposResponse;
   const targetRepo = reposPayload.repos[0];
   if (!targetRepo) {
     throw new Error("At least one live repository is required to prove canonical card behavior.");
@@ -372,21 +417,31 @@ test("repo and project cards use the canonical assignment dialog without body na
     await expect(explorerSurface.getByTestId("repo-card-project-select")).toHaveCount(0);
     await expect(explorerSurface.getByTestId("repo-dashboard-project-select")).toHaveCount(0);
 
-    const repoCard = explorerSurface.getByTestId("repo-card").filter({ hasText: targetRepo.name }).first();
+    const repoCard = explorerSurface
+      .getByTestId("repo-card")
+      .filter({ hasText: targetRepo.name })
+      .first();
     await expect(repoCard).toBeVisible();
-    await expect(repoCard.getByRole("button", { name: "Manage projects" })).toBeVisible({ timeout: 5_000 });
+    await expect(repoCard.getByRole("button", { name: "Manage projects" })).toBeVisible({
+      timeout: 5_000,
+    });
     await repoCard.getByRole("button", { name: "Manage projects" }).click();
     await expect(page.getByTestId("project-assignment-dialog")).toBeVisible();
     await page.getByRole("button", { name: "Cancel assignment" }).click();
 
     await repoCard.getByRole("button", { name: /^Open repository dashboard/ }).click();
-    await expect(explorerSurface.getByRole("button", { name: "Manage projects" })).toBeVisible({ timeout: 5_000 });
+    await expect(explorerSurface.getByRole("button", { name: "Manage projects" })).toBeVisible({
+      timeout: 5_000,
+    });
     await explorerSurface.getByRole("button", { name: "Manage projects" }).click();
     await expect(page.getByTestId("project-assignment-dialog")).toBeVisible();
     await page.getByRole("button", { name: "Cancel assignment" }).click();
 
     await page.getByRole("button", { name: projectTopic }).first().click();
-    const projectRepoCard = explorerSurface.getByTestId("repo-card").filter({ hasText: targetRepo.full_name }).first();
+    const projectRepoCard = explorerSurface
+      .getByTestId("repo-card")
+      .filter({ hasText: targetRepo.full_name })
+      .first();
     await expect(projectRepoCard).toBeVisible();
     await projectRepoCard.click();
     await expect(explorerSurface.getByTestId("project-dashboard")).toBeVisible();
@@ -396,15 +451,20 @@ test("repo and project cards use the canonical assignment dialog without body na
   }
 });
 
-test("workspace breadcrumbs open parent dashboards through workspace tabs", async ({ page, request }) => {
-  const reposPayload = await (await request.get("/api/github/repos")).json() as ReposResponse;
+test("workspace breadcrumbs open parent dashboards through workspace tabs", async ({
+  page,
+  request,
+}) => {
+  const reposPayload = (await (await request.get("/api/github/repos")).json()) as ReposResponse;
   const selectedIssue = await discoverOpenIssue(request);
   if (!selectedIssue) {
     throw new Error("No open issue fixture found for workspace breadcrumb proof.");
   }
   const targetRepo = reposPayload.repos.find((repo) => repo.full_name === selectedIssue.fullName);
   if (!targetRepo) {
-    throw new Error(`Issue repository ${selectedIssue.fullName} was not present in the repository index.`);
+    throw new Error(
+      `Issue repository ${selectedIssue.fullName} was not present in the repository index.`,
+    );
   }
   const projectName = `e2e-breadcrumb-${Date.now()}`;
   const projectTopic = normalizeProjectTopicName(projectName);
@@ -416,7 +476,9 @@ test("workspace breadcrumbs open parent dashboards through workspace tabs", asyn
     await page.getByRole("button", { name: /^Repos \d+/ }).click();
     const explorerSurface = page.locator(".dockview-theme-abyss");
 
-    await page.getByTestId(`sidebar-repo-${normalizedRepoTestId(selectedIssue.fullName)}`).click({ button: "right" });
+    await page
+      .getByTestId(`sidebar-repo-${normalizedRepoTestId(selectedIssue.fullName)}`)
+      .click({ button: "right" });
     await page.getByRole("menuitem", { name: "Open Repo Dashboard" }).click();
     const repoBreadcrumbs = explorerSurface.getByTestId("workspace-breadcrumbs");
     await expect(repoBreadcrumbs.getByRole("button", { name: "Repositories" })).toBeVisible();
@@ -429,12 +491,22 @@ test("workspace breadcrumbs open parent dashboards through workspace tabs", asyn
     await projectBreadcrumbs.getByRole("button", { name: "Projects" }).click();
     await expect(explorerSurface.getByTestId("projects-dashboard")).toBeVisible();
 
-    await page.getByTestId(`sidebar-repo-${normalizedRepoTestId(selectedIssue.fullName)}`).click({ position: { x: 8, y: 8 } });
-    await page.getByTestId(`sidebar-subfolder-${normalizedRepoTestId(selectedIssue.fullName)}-issues`).click();
-    await page.getByTestId(`sidebar-issue-${normalizedRepoTestId(selectedIssue.fullName)}-${selectedIssue.number}`).click();
+    await page
+      .getByTestId(`sidebar-repo-${normalizedRepoTestId(selectedIssue.fullName)}`)
+      .click({ position: { x: 8, y: 8 } });
+    await page
+      .getByTestId(`sidebar-subfolder-${normalizedRepoTestId(selectedIssue.fullName)}-issues`)
+      .click();
+    await page
+      .getByTestId(
+        `sidebar-issue-${normalizedRepoTestId(selectedIssue.fullName)}-${selectedIssue.number}`,
+      )
+      .click();
     const issueBreadcrumbs = page.getByTestId("workspace-breadcrumbs");
     await expect(issueBreadcrumbs.getByRole("button", { name: "Repositories" })).toBeVisible();
-    await expect(issueBreadcrumbs.getByRole("button", { name: selectedIssue.fullName })).toBeVisible();
+    await expect(
+      issueBreadcrumbs.getByRole("button", { name: selectedIssue.fullName }),
+    ).toBeVisible();
     await issueBreadcrumbs.getByRole("button", { name: selectedIssue.fullName }).click();
     await expect(explorerSurface.getByText("Last updated:")).toBeVisible();
   } finally {
@@ -443,7 +515,7 @@ test("workspace breadcrumbs open parent dashboards through workspace tabs", asyn
 });
 
 test("sidebar context menus own tree actions and topic deletion", async ({ page, request }) => {
-  const reposResponse = await (await request.get("/api/github/repos")).json() as ReposResponse;
+  const reposResponse = (await (await request.get("/api/github/repos")).json()) as ReposResponse;
   const projectName = `e2e-sidebar-menu-${Date.now()}`;
   const projectTopic = normalizeProjectTopicName(projectName);
   const projectRepo = reposResponse.repos[0]?.full_name;
@@ -462,13 +534,20 @@ test("sidebar context menus own tree actions and topic deletion", async ({ page,
     await expect(page.getByRole("menuitem", { name: "Expand all repos" })).toBeVisible();
     await expect(page.getByRole("menuitem", { name: "Collapse all repos" })).toBeVisible();
     await page.keyboard.press("Escape");
-    await expect(page.getByRole("menuitem", { name: "Open Repositories Dashboard" })).toHaveCount(0);
+    await expect(page.getByRole("menuitem", { name: "Open Repositories Dashboard" })).toHaveCount(
+      0,
+    );
 
     await createProjectFromAssignmentDialog(page, projectRepo, projectName);
-    await expect.poll(async () => {
-      const tags = await (await request.get("/api/github/projects")).json() as ProjectTag[];
-      return tags.some((tag) => tag.id === projectTopic);
-    }, { timeout: 30_000 }).toBe(true);
+    await expect
+      .poll(
+        async () => {
+          const tags = (await (await request.get("/api/github/projects")).json()) as ProjectTag[];
+          return tags.some((tag) => tag.id === projectTopic);
+        },
+        { timeout: 30_000 },
+      )
+      .toBe(true);
     projectCreated = true;
 
     await expect(page.getByTestId("sidebar-projects-header")).toBeVisible();
@@ -486,13 +565,20 @@ test("sidebar context menus own tree actions and topic deletion", async ({ page,
     await expect(manageProject).toBeVisible({ timeout: 5_000 });
     await manageProject.click();
     const projectDialog = page.getByTestId("project-assignment-dialog");
-    await expect(projectDialog.getByRole("button", { name: "Remove topic from all repos" })).toBeVisible();
+    await expect(
+      projectDialog.getByRole("button", { name: "Remove topic from all repos" }),
+    ).toBeVisible();
     await expect(page.locator("text=Create topics from a repository menu")).toHaveCount(0);
     await projectDialog.getByRole("button", { name: "Remove topic from all repos" }).click();
-    await expect.poll(async () => {
-      const tags = await (await request.get("/api/github/projects")).json() as ProjectTag[];
-      return tags.some((tag) => tag.id === projectTopic);
-    }, { timeout: 30_000 }).toBe(false);
+    await expect
+      .poll(
+        async () => {
+          const tags = (await (await request.get("/api/github/projects")).json()) as ProjectTag[];
+          return tags.some((tag) => tag.id === projectTopic);
+        },
+        { timeout: 30_000 },
+      )
+      .toBe(false);
     projectCreated = false;
   } finally {
     if (projectCreated) {
@@ -501,7 +587,9 @@ test("sidebar context menus own tree actions and topic deletion", async ({ page,
   }
 });
 
-test("inbox exposes label filtering without redundant open-state or avatar chrome", async ({ page }) => {
+test("inbox exposes label filtering without redundant open-state or avatar chrome", async ({
+  page,
+}) => {
   await page.goto("/", { waitUntil: "domcontentloaded" });
   await expect(page.getByTestId("github-user-avatar")).toHaveCount(0);
   await expect(page.getByText("Open Issues")).toHaveCount(0);
@@ -512,19 +600,27 @@ test("inbox exposes label filtering without redundant open-state or avatar chrom
   const renderedLabel = page.getByTestId("inbox-item-label").first();
   await expect(renderedLabel).toBeVisible({ timeout: 60_000 });
   const labelText = (await renderedLabel.textContent())?.trim();
-  assert(typeof labelText === "string" && labelText.length > 0, "Rendered inbox label text is required to prove label filtering.");
+  assert(
+    typeof labelText === "string" && labelText.length > 0,
+    "Rendered inbox label text is required to prove label filtering.",
+  );
 
   await labelFilter.selectOption(labelText);
   const filteredItem = page.locator("[data-testid^='inbox-item-']").first();
   await expect(filteredItem).toBeVisible();
-  await expect(filteredItem.getByTestId("inbox-item-label").filter({ hasText: labelText }).first()).toBeVisible();
+  await expect(
+    filteredItem.getByTestId("inbox-item-label").filter({ hasText: labelText }).first(),
+  ).toBeVisible();
   await expect(page.getByText(/^Showing \d+ items$/)).toBeVisible();
 });
 
-test("shared label filters constrain inbox repo and project issue and PR lists", async ({ page, request }) => {
+test("shared label filters constrain inbox repo and project issue and PR lists", async ({
+  page,
+  request,
+}) => {
   const labeledIssue = await discoverLabeledIssue(request);
   const labeledPR = await discoverLabeledPullRequest(request);
-  const reposPayload = await (await request.get("/api/github/repos")).json() as ReposResponse;
+  const reposPayload = (await (await request.get("/api/github/repos")).json()) as ReposResponse;
   const projectName = `e2e-label-filter-${Date.now()}`;
   const projectTopic = normalizeProjectTopicName(projectName);
   const projectRepoNames = [...new Set([labeledIssue.fullName, labeledPR.fullName])];
@@ -532,7 +628,10 @@ test("shared label filters constrain inbox repo and project issue and PR lists",
   try {
     for (const repoFullName of projectRepoNames) {
       const repo = reposPayload.repos.find((item) => item.full_name === repoFullName);
-      assert(repo, `Repository ${repoFullName} must exist in indexed repos for label filter setup.`);
+      assert(
+        repo,
+        `Repository ${repoFullName} must exist in indexed repos for label filter setup.`,
+      );
       await addTopicToRepo(request, repo, projectTopic);
     }
 
@@ -543,38 +642,60 @@ test("shared label filters constrain inbox repo and project issue and PR lists",
     await assertVisibleRowsCarryLabel(
       page.locator("[data-testid^='inbox-item-issue-'], [data-testid^='inbox-item-pr-']"),
       "inbox-item-label",
-      labeledIssue.label
+      labeledIssue.label,
     );
 
     await page.getByRole("button", { name: /^Repos \d+/ }).click();
     const explorerSurface = page.locator(".dockview-theme-abyss");
 
-    await page.getByTestId(`sidebar-repo-${normalizedRepoTestId(labeledIssue.fullName)}`).click({ button: "right" });
+    await page
+      .getByTestId(`sidebar-repo-${normalizedRepoTestId(labeledIssue.fullName)}`)
+      .click({ button: "right" });
     await page.getByRole("menuitem", { name: "Open Repo Dashboard" }).click();
     const repoIssuesLabelFilter = explorerSurface.getByTestId("repo-issues-label-filter");
     await expect(repoIssuesLabelFilter).toBeVisible({ timeout: 5_000 });
     await repoIssuesLabelFilter.selectOption(labeledIssue.label);
-    await assertVisibleRowsCarryLabel(explorerSurface.getByTestId("repo-issue-row"), "issue-row-label", labeledIssue.label);
+    await assertVisibleRowsCarryLabel(
+      explorerSurface.getByTestId("repo-issue-row"),
+      "issue-row-label",
+      labeledIssue.label,
+    );
 
-    await page.getByTestId(`sidebar-repo-${normalizedRepoTestId(labeledPR.fullName)}`).click({ button: "right" });
+    await page
+      .getByTestId(`sidebar-repo-${normalizedRepoTestId(labeledPR.fullName)}`)
+      .click({ button: "right" });
     await page.getByRole("menuitem", { name: "Open Repo Dashboard" }).click();
     const repoPrsLabelFilter = explorerSurface.getByTestId("repo-prs-label-filter");
     await expect(repoPrsLabelFilter).toBeVisible({ timeout: 5_000 });
     await repoPrsLabelFilter.selectOption(labeledPR.label);
-    await assertVisibleRowsCarryLabel(explorerSurface.getByTestId("repo-pr-row"), "pr-row-label", labeledPR.label);
+    await assertVisibleRowsCarryLabel(
+      explorerSurface.getByTestId("repo-pr-row"),
+      "pr-row-label",
+      labeledPR.label,
+    );
 
-    await expect(page.getByRole("button", { name: projectTopic }).first()).toBeVisible({ timeout: 45_000 });
+    await expect(page.getByRole("button", { name: projectTopic }).first()).toBeVisible({
+      timeout: 45_000,
+    });
     await page.getByRole("button", { name: projectTopic }).first().click();
 
     const projectIssuesLabelFilter = explorerSurface.getByTestId("project-issues-label-filter");
     await expect(projectIssuesLabelFilter).toBeVisible({ timeout: 5_000 });
     await projectIssuesLabelFilter.selectOption(labeledIssue.label);
-    await assertVisibleRowsCarryLabel(explorerSurface.getByTestId("project-issue-row"), "issue-row-label", labeledIssue.label);
+    await assertVisibleRowsCarryLabel(
+      explorerSurface.getByTestId("project-issue-row"),
+      "issue-row-label",
+      labeledIssue.label,
+    );
 
     const projectPrsLabelFilter = explorerSurface.getByTestId("project-prs-label-filter");
     await expect(projectPrsLabelFilter).toBeVisible({ timeout: 5_000 });
     await projectPrsLabelFilter.selectOption(labeledPR.label);
-    await assertVisibleRowsCarryLabel(explorerSurface.getByTestId("project-pr-row"), "pr-row-label", labeledPR.label);
+    await assertVisibleRowsCarryLabel(
+      explorerSurface.getByTestId("project-pr-row"),
+      "pr-row-label",
+      labeledPR.label,
+    );
   } finally {
     await request.delete(`/api/github/projects/${projectTopic}`);
     await removeTemporaryLabel(request, labeledIssue);
@@ -582,8 +703,11 @@ test("shared label filters constrain inbox repo and project issue and PR lists",
   }
 });
 
-test("project mutation toasts show a spinner while the background topic write is running", async ({ page, request }) => {
-  const reposResponse = await (await request.get("/api/github/repos")).json() as ReposResponse;
+test("project mutation toasts show a spinner while the background topic write is running", async ({
+  page,
+  request,
+}) => {
+  const reposResponse = (await (await request.get("/api/github/repos")).json()) as ReposResponse;
   const projectName = `e2e-toast-${Date.now()}`;
   const projectTopic = normalizeProjectTopicName(projectName);
   const projectRepo = reposResponse.repos[0].full_name;
@@ -604,20 +728,29 @@ test("project mutation toasts show a spinner while the background topic write is
     await dialog.getByTestId("project-assignment-create-input").fill(projectName);
     await dialog.getByTestId("project-assignment-create-button").click();
 
-    const savingToast = page.getByText("Saving").locator("xpath=ancestor::div[contains(@class, 'border')][1]");
+    const savingToast = page
+      .getByText("Saving")
+      .locator("xpath=ancestor::div[contains(@class, 'border')][1]");
     await expect(savingToast).toBeVisible();
     await expect(savingToast.locator(".animate-spin")).toHaveCount(1);
   } finally {
     releaseTopicWrite();
-    await expect.poll(async () => {
-      const tags = await (await request.get("/api/github/projects")).json() as ProjectTag[];
-      return tags.some((tag) => tag.id === projectTopic);
-    }, { timeout: 45_000 }).toBe(true);
+    await expect
+      .poll(
+        async () => {
+          const tags = (await (await request.get("/api/github/projects")).json()) as ProjectTag[];
+          return tags.some((tag) => tag.id === projectTopic);
+        },
+        { timeout: 45_000 },
+      )
+      .toBe(true);
     await request.delete(`/api/github/projects/${projectTopic}`);
   }
 });
 
-test("initial repo load shows a spinner toast until the repository index arrives", async ({ page }) => {
+test("initial repo load shows a spinner toast until the repository index arrives", async ({
+  page,
+}) => {
   let releaseRepos: () => void = () => {};
   let repoIndexRequests = 0;
   const repoIndexGate = new Promise<void>((resolve) => {
@@ -645,11 +778,15 @@ test("initial repo load shows a spinner toast until the repository index arrives
   }
 });
 
-async function discoverOpenPullRequest(request: APIRequestContext): Promise<OpenPRSelection | null> {
-  const reposPayload = await (await request.get("/api/github/repos")).json() as ReposResponse;
+async function discoverOpenPullRequest(
+  request: APIRequestContext,
+): Promise<OpenPRSelection | null> {
+  const reposPayload = (await (await request.get("/api/github/repos")).json()) as ReposResponse;
   for (const repo of reposPayload.repos) {
     const [owner, name] = repo.full_name.split("/");
-    const prsPayload = await (await request.get(`/api/github/repos/${owner}/${name}/prs`)).json() as ApiPullRequest[] | { error: string };
+    const prsPayload = (await (
+      await request.get(`/api/github/repos/${owner}/${name}/prs`)
+    ).json()) as ApiPullRequest[] | { error: string };
     if (Array.isArray(prsPayload) && prsPayload.length > 0) {
       return {
         owner,
@@ -657,7 +794,7 @@ async function discoverOpenPullRequest(request: APIRequestContext): Promise<Open
         fullName: repo.full_name,
         number: prsPayload[0].number,
         title: prsPayload[0].title,
-        body: prsPayload[0].body || ""
+        body: prsPayload[0].body || "",
       };
     }
   }
@@ -669,46 +806,64 @@ function hasUnconfiguredSecurityClass(payload: PRDetailsResponse): boolean {
   if (!alerts) {
     return false;
   }
-  return [alerts.dependabot, alerts.codeScanning, alerts.secretScanning].some((state) => !state.configured);
+  return [alerts.dependabot, alerts.codeScanning, alerts.secretScanning].some(
+    (state) => !state.configured,
+  );
 }
 
-// Finds an open PR whose details endpoint reports at least one security scanner that the
-// repository has not configured (GitHub answered 403/404). Used to prove the dashboard
-// surfaces the not-enabled state instead of conflating it with zero alerts.
-async function discoverPullRequestWithUnconfiguredScanner(request: APIRequestContext): Promise<OpenPRSelection | null> {
-  const reposPayload = await (await request.get("/api/github/repos")).json() as ReposResponse;
+async function discoverPullRequestWithUnconfiguredScanner(
+  request: APIRequestContext,
+): Promise<OpenPRSelection | null> {
+  const reposPayload = (await (await request.get("/api/github/repos")).json()) as ReposResponse;
   for (const repo of reposPayload.repos) {
     const [owner, name] = repo.full_name.split("/");
-    const prsPayload = await (await request.get(`/api/github/repos/${owner}/${name}/prs`)).json() as ApiPullRequest[] | { error: string };
+    const prsPayload = (await (
+      await request.get(`/api/github/repos/${owner}/${name}/prs`)
+    ).json()) as ApiPullRequest[] | { error: string };
     if (!Array.isArray(prsPayload) || prsPayload.length === 0) {
       continue;
     }
     const pr = prsPayload[0];
-    const detailsResponse = await request.get(`/api/github/repos/${owner}/${name}/prs/${pr.number}/details`);
+    const detailsResponse = await request.get(
+      `/api/github/repos/${owner}/${name}/prs/${pr.number}/details`,
+    );
     if (!detailsResponse.ok()) {
       continue;
     }
-    const detailsPayload = await detailsResponse.json() as PRDetailsResponse;
+    const detailsPayload = (await detailsResponse.json()) as PRDetailsResponse;
     if (hasUnconfiguredSecurityClass(detailsPayload)) {
-      return { owner, name, fullName: repo.full_name, number: pr.number, title: pr.title, body: pr.body || "" };
+      return {
+        owner,
+        name,
+        fullName: repo.full_name,
+        number: pr.number,
+        title: pr.title,
+        body: pr.body || "",
+      };
     }
   }
   return null;
 }
 
 async function discoverOpenIssue(request: APIRequestContext): Promise<OpenItemSelection | null> {
-  const reposPayload = await (await request.get("/api/github/repos")).json() as ReposResponse;
+  const reposPayload = (await (await request.get("/api/github/repos")).json()) as ReposResponse;
   for (const repo of reposPayload.repos) {
     const [owner, name] = repo.full_name.split("/");
-    const issuesPayload = await (await request.get(`/api/github/repos/${owner}/${name}/issues`)).json() as ApiIssueLike[] | { error: string };
-    if (Array.isArray(issuesPayload) && issuesPayload.length > 0 && isApiIssueLike(issuesPayload[0])) {
+    const issuesPayload = (await (
+      await request.get(`/api/github/repos/${owner}/${name}/issues`)
+    ).json()) as ApiIssueLike[] | { error: string };
+    if (
+      Array.isArray(issuesPayload) &&
+      issuesPayload.length > 0 &&
+      isApiIssueLike(issuesPayload[0])
+    ) {
       return {
         owner,
         name,
         fullName: repo.full_name,
         number: issuesPayload[0].number,
         title: issuesPayload[0].title,
-        body: issuesPayload[0].body || ""
+        body: issuesPayload[0].body || "",
       };
     }
   }
@@ -736,12 +891,12 @@ const ISSUE_SCALAR_TYPES: Record<string, "string" | "number"> = {
   title: "string",
   created_at: "string",
   updated_at: "string",
-  comments: "number"
+  comments: "number",
 };
 
 function hasIssueScalarFields(item: Record<string, unknown>): boolean {
   const typedScalarsValid = Object.entries(ISSUE_SCALAR_TYPES).every(
-    ([field, expectedType]) => typeof item[field] === expectedType
+    ([field, expectedType]) => typeof item[field] === expectedType,
   );
   const stateIsValid = item.state === "open" || item.state === "closed";
   const bodyIsValid = typeof item.body === "string" || item.body === null;
@@ -769,9 +924,6 @@ function normalizedRepoTestId(fullName: string): string {
   return fullName.replace(/\//g, "-");
 }
 
-// Opens a PR's detail panel through the Repos sidebar: expand the repo, open its PRs
-// subfolder, and click the PR row. Shared by the PR-detail tests so each test body stays
-// focused on its own assertions.
 async function openPullRequestPanel(page: Page, pr: OpenPRSelection): Promise<void> {
   await page.getByRole("button", { name: /^Repos \d+/ }).click();
 
@@ -798,30 +950,39 @@ function itemSelectionFrom(repo: Repo, item: ApiIssueLike): OpenItemSelection {
     fullName: repo.full_name,
     number: item.number,
     title: item.title,
-    body: item.body || ""
+    body: item.body || "",
   };
 }
 
-// Scans the workspace repos for a labeled item (issue or PR, per `fetchPath`). Returns the
-// labeled selection when found, otherwise records the first unlabeled item so callers can
-// apply a temporary label as a fallback fixture.
 async function findLabeledOrUnlabeledItem(
   request: APIRequestContext,
   reposPayload: ReposResponse,
-  fetchPath: (owner: string, name: string) => string
+  fetchPath: (owner: string, name: string) => string,
 ): Promise<{ labeled: LabeledItemSelection } | { unlabeled: OpenItemSelection | null }> {
   let unlabeled: OpenItemSelection | null = null;
   for (const repo of reposPayload.repos) {
     const [owner, name] = repo.full_name.split("/");
-    const payload = await (await request.get(fetchPath(owner, name))).json() as ApiIssueLike[] | { error: string };
+    const payload = (await (await request.get(fetchPath(owner, name))).json()) as
+      | ApiIssueLike[]
+      | { error: string };
     if (!Array.isArray(payload)) {
       continue;
     }
-    const labeledItem = payload.find((candidate) => candidate.labels.length > 0 && isApiIssueLike(candidate));
+    const labeledItem = payload.find(
+      (candidate) => candidate.labels.length > 0 && isApiIssueLike(candidate),
+    );
     if (labeledItem) {
-      return { labeled: { ...itemSelectionFrom(repo, labeledItem), label: labeledItem.labels[0].name, cleanup: { kind: "none" } } };
+      return {
+        labeled: {
+          ...itemSelectionFrom(repo, labeledItem),
+          label: labeledItem.labels[0].name,
+          cleanup: { kind: "none" },
+        },
+      };
     }
-    const unlabeledItem = payload.find((candidate) => candidate.labels.length === 0 && isApiIssueLike(candidate));
+    const unlabeledItem = payload.find(
+      (candidate) => candidate.labels.length === 0 && isApiIssueLike(candidate),
+    );
     if (!unlabeled && unlabeledItem) {
       unlabeled = itemSelectionFrom(repo, unlabeledItem);
     }
@@ -830,8 +991,12 @@ async function findLabeledOrUnlabeledItem(
 }
 
 async function discoverLabeledIssue(request: APIRequestContext): Promise<LabeledItemSelection> {
-  const reposPayload = await (await request.get("/api/github/repos")).json() as ReposResponse;
-  const found = await findLabeledOrUnlabeledItem(request, reposPayload, (owner, name) => `/api/github/repos/${owner}/${name}/issues`);
+  const reposPayload = (await (await request.get("/api/github/repos")).json()) as ReposResponse;
+  const found = await findLabeledOrUnlabeledItem(
+    request,
+    reposPayload,
+    (owner, name) => `/api/github/repos/${owner}/${name}/issues`,
+  );
   if ("labeled" in found) {
     return found.labeled;
   }
@@ -842,9 +1007,15 @@ async function discoverLabeledIssue(request: APIRequestContext): Promise<Labeled
   throw new Error("No live issue fixture was available for label-filter proof.");
 }
 
-async function discoverLabeledPullRequest(request: APIRequestContext): Promise<LabeledItemSelection> {
-  const reposPayload = await (await request.get("/api/github/repos")).json() as ReposResponse;
-  const found = await findLabeledOrUnlabeledItem(request, reposPayload, (owner, name) => `/api/github/repos/${owner}/${name}/prs`);
+async function discoverLabeledPullRequest(
+  request: APIRequestContext,
+): Promise<LabeledItemSelection> {
+  const reposPayload = (await (await request.get("/api/github/repos")).json()) as ReposResponse;
+  const found = await findLabeledOrUnlabeledItem(
+    request,
+    reposPayload,
+    (owner, name) => `/api/github/repos/${owner}/${name}/prs`,
+  );
   if ("labeled" in found) {
     return found.labeled;
   }
@@ -855,79 +1026,128 @@ async function discoverLabeledPullRequest(request: APIRequestContext): Promise<L
 
   const repoForTemporaryPullRequest = reposPayload.repos[0];
   if (!repoForTemporaryPullRequest) {
-    throw new Error("At least one live repository is required to create a temporary PR label-filter fixture.");
+    throw new Error(
+      "At least one live repository is required to create a temporary PR label-filter fixture.",
+    );
   }
-  const temporaryPullRequest = await createTemporaryPullRequest(request, repoForTemporaryPullRequest);
+  const temporaryPullRequest = await createTemporaryPullRequest(
+    request,
+    repoForTemporaryPullRequest,
+  );
   const label = await createAndApplyTemporaryLabel(request, temporaryPullRequest);
   return {
     ...temporaryPullRequest,
     label,
-    cleanup: { kind: "temporary-pr-and-label", branchName: temporaryPullRequest.branchName }
+    cleanup: { kind: "temporary-pr-and-label", branchName: temporaryPullRequest.branchName },
   };
 }
 
-async function createAndApplyTemporaryLabel(request: APIRequestContext, item: OpenItemSelection): Promise<string> {
+async function createAndApplyTemporaryLabel(
+  request: APIRequestContext,
+  item: OpenItemSelection,
+): Promise<string> {
   const label = normalizeProjectTopicName(`e2e-label-${Date.now()}`);
-  const labelResponse = await request.post(`https://api.github.com/repos/${item.owner}/${item.name}/labels`, {
-    headers: githubApiHeaders(),
-    data: {
-      name: label,
-      color: "ededed",
-      description: "Temporary e2e label-filter proof"
-    }
-  });
+  const labelResponse = await request.post(
+    `https://api.github.com/repos/${item.owner}/${item.name}/labels`,
+    {
+      headers: githubApiHeaders(),
+      data: {
+        name: label,
+        color: "ededed",
+        description: "Temporary e2e label-filter proof",
+      },
+    },
+  );
   if (!labelResponse.ok()) {
-    throw new Error(`Unable to create temporary label ${label} on ${item.fullName}: HTTP ${labelResponse.status()}`);
+    throw new Error(
+      `Unable to create temporary label ${label} on ${item.fullName}: HTTP ${labelResponse.status()}`,
+    );
   }
 
   const issueLabelResponse = await request.post(
     `https://api.github.com/repos/${item.owner}/${item.name}/issues/${item.number}/labels`,
     {
       headers: githubApiHeaders(),
-      data: { labels: [label] }
-    }
+      data: { labels: [label] },
+    },
   );
   if (!issueLabelResponse.ok()) {
-    throw new Error(`Unable to apply temporary label ${label} to ${item.fullName}#${item.number}: HTTP ${issueLabelResponse.status()}`);
+    throw new Error(
+      `Unable to apply temporary label ${label} to ${item.fullName}#${item.number}: HTTP ${issueLabelResponse.status()}`,
+    );
   }
 
   return label;
 }
 
-async function createTemporaryPullRequest(request: APIRequestContext, repo: Repo): Promise<TemporaryPullRequestSelection> {
+async function createTemporaryPullRequest(
+  request: APIRequestContext,
+  repo: Repo,
+): Promise<TemporaryPullRequestSelection> {
   const [owner, name] = repo.full_name.split("/");
   const headers = githubApiHeaders();
-  const repoResponse = await request.get(`https://api.github.com/repos/${owner}/${name}`, { headers });
-  assertResponseOk(repoResponse, `Unable to read repository ${repo.full_name} for temporary PR setup`);
-  const repoDetails = await repoResponse.json() as GitHubRepoDetails;
-  assert(typeof repoDetails.default_branch === "string" && repoDetails.default_branch.length > 0, `${repo.full_name} must expose a default branch.`);
+  const repoResponse = await request.get(`https://api.github.com/repos/${owner}/${name}`, {
+    headers,
+  });
+  assertResponseOk(
+    repoResponse,
+    `Unable to read repository ${repo.full_name} for temporary PR setup`,
+  );
+  const repoDetails = (await repoResponse.json()) as GitHubRepoDetails;
+  assert(
+    typeof repoDetails.default_branch === "string" && repoDetails.default_branch.length > 0,
+    `${repo.full_name} must expose a default branch.`,
+  );
 
   const branchName = normalizeProjectTopicName(`e2e-label-pr-${Date.now()}`);
   const encodedBaseBranch = repoDetails.default_branch.split("/").map(encodeURIComponent).join("/");
-  const baseRefResponse = await request.get(`https://api.github.com/repos/${owner}/${name}/git/ref/heads/${encodedBaseBranch}`, { headers });
-  assertResponseOk(baseRefResponse, `Unable to read base branch ${repoDetails.default_branch} for ${repo.full_name}`);
-  const baseRef = await baseRefResponse.json() as GitHubRefResponse;
-  assert(typeof baseRef.object?.sha === "string" && baseRef.object.sha.length > 0, `${repo.full_name} base ref must expose an object SHA.`);
+  const baseRefResponse = await request.get(
+    `https://api.github.com/repos/${owner}/${name}/git/ref/heads/${encodedBaseBranch}`,
+    { headers },
+  );
+  assertResponseOk(
+    baseRefResponse,
+    `Unable to read base branch ${repoDetails.default_branch} for ${repo.full_name}`,
+  );
+  const baseRef = (await baseRefResponse.json()) as GitHubRefResponse;
+  assert(
+    typeof baseRef.object?.sha === "string" && baseRef.object.sha.length > 0,
+    `${repo.full_name} base ref must expose an object SHA.`,
+  );
 
-  const createRefResponse = await request.post(`https://api.github.com/repos/${owner}/${name}/git/refs`, {
-    headers,
-    data: {
-      ref: `refs/heads/${branchName}`,
-      sha: baseRef.object.sha
-    }
-  });
-  assertResponseOk(createRefResponse, `Unable to create temporary branch ${branchName} on ${repo.full_name}`);
+  const createRefResponse = await request.post(
+    `https://api.github.com/repos/${owner}/${name}/git/refs`,
+    {
+      headers,
+      data: {
+        ref: `refs/heads/${branchName}`,
+        sha: baseRef.object.sha,
+      },
+    },
+  );
+  assertResponseOk(
+    createRefResponse,
+    `Unable to create temporary branch ${branchName} on ${repo.full_name}`,
+  );
 
   const filePath = `.github-dashboard-e2e-${branchName}.md`;
-  const contentResponse = await request.put(`https://api.github.com/repos/${owner}/${name}/contents/${filePath}`, {
-    headers,
-    data: {
-      message: `Create ${branchName}`,
-      content: Buffer.from(`Temporary PR fixture for dashboard label filtering: ${branchName}\n`).toString("base64"),
-      branch: branchName
-    }
-  });
-  assertResponseOk(contentResponse, `Unable to create temporary PR file on ${branchName} in ${repo.full_name}`);
+  const contentResponse = await request.put(
+    `https://api.github.com/repos/${owner}/${name}/contents/${filePath}`,
+    {
+      headers,
+      data: {
+        message: `Create ${branchName}`,
+        content: Buffer.from(
+          `Temporary PR fixture for dashboard label filtering: ${branchName}\n`,
+        ).toString("base64"),
+        branch: branchName,
+      },
+    },
+  );
+  assertResponseOk(
+    contentResponse,
+    `Unable to create temporary PR file on ${branchName} in ${repo.full_name}`,
+  );
 
   const title = `Dashboard label filter fixture ${branchName}`;
   const pullResponse = await request.post(`https://api.github.com/repos/${owner}/${name}/pulls`, {
@@ -936,12 +1156,18 @@ async function createTemporaryPullRequest(request: APIRequestContext, repo: Repo
       title,
       head: branchName,
       base: repoDetails.default_branch,
-      body: "Temporary PR fixture for dashboard label filtering."
-    }
+      body: "Temporary PR fixture for dashboard label filtering.",
+    },
   });
-  assertResponseOk(pullResponse, `Unable to create temporary PR from ${branchName} in ${repo.full_name}`);
-  const pullRequest = await pullResponse.json() as GitHubPullRequestResponse;
-  assert(Number.isInteger(pullRequest.number), `${repo.full_name} temporary PR response must expose a number.`);
+  assertResponseOk(
+    pullResponse,
+    `Unable to create temporary PR from ${branchName} in ${repo.full_name}`,
+  );
+  const pullRequest = (await pullResponse.json()) as GitHubPullRequestResponse;
+  assert(
+    Number.isInteger(pullRequest.number),
+    `${repo.full_name} temporary PR response must expose a number.`,
+  );
 
   return {
     owner,
@@ -950,11 +1176,14 @@ async function createTemporaryPullRequest(request: APIRequestContext, repo: Repo
     number: pullRequest.number,
     title: pullRequest.title,
     body: pullRequest.body || "",
-    branchName
+    branchName,
   };
 }
 
-async function removeTemporaryLabel(request: APIRequestContext, item: LabeledItemSelection): Promise<void> {
+async function removeTemporaryLabel(
+  request: APIRequestContext,
+  item: LabeledItemSelection,
+): Promise<void> {
   if (item.cleanup.kind === "none") {
     return;
   }
@@ -963,44 +1192,64 @@ async function removeTemporaryLabel(request: APIRequestContext, item: LabeledIte
   const encodedLabel = encodeURIComponent(item.label);
   const issueLabelResponse = await request.delete(
     `https://api.github.com/repos/${item.owner}/${item.name}/issues/${item.number}/labels/${encodedLabel}`,
-    { headers }
+    { headers },
   );
   if (!issueLabelResponse.ok()) {
-    throw new Error(`Unable to remove temporary label ${item.label} from ${item.fullName}#${item.number}: HTTP ${issueLabelResponse.status()}`);
+    throw new Error(
+      `Unable to remove temporary label ${item.label} from ${item.fullName}#${item.number}: HTTP ${issueLabelResponse.status()}`,
+    );
   }
 
   const repoLabelResponse = await request.delete(
     `https://api.github.com/repos/${item.owner}/${item.name}/labels/${encodedLabel}`,
-    { headers }
+    { headers },
   );
   if (!repoLabelResponse.ok()) {
-    throw new Error(`Unable to delete temporary label ${item.label} from ${item.fullName}: HTTP ${repoLabelResponse.status()}`);
+    throw new Error(
+      `Unable to delete temporary label ${item.label} from ${item.fullName}: HTTP ${repoLabelResponse.status()}`,
+    );
   }
 
   if (item.cleanup.kind === "temporary-pr-and-label") {
-    const closePrResponse = await request.patch(`https://api.github.com/repos/${item.owner}/${item.name}/pulls/${item.number}`, {
-      headers,
-      data: { state: "closed" }
-    });
+    const closePrResponse = await request.patch(
+      `https://api.github.com/repos/${item.owner}/${item.name}/pulls/${item.number}`,
+      {
+        headers,
+        data: { state: "closed" },
+      },
+    );
     if (!closePrResponse.ok()) {
-      throw new Error(`Unable to close temporary PR ${item.fullName}#${item.number}: HTTP ${closePrResponse.status()}`);
+      throw new Error(
+        `Unable to close temporary PR ${item.fullName}#${item.number}: HTTP ${closePrResponse.status()}`,
+      );
     }
 
     const encodedBranchName = item.cleanup.branchName.split("/").map(encodeURIComponent).join("/");
-    const deleteBranchResponse = await request.delete(`https://api.github.com/repos/${item.owner}/${item.name}/git/refs/heads/${encodedBranchName}`, {
-      headers
-    });
+    const deleteBranchResponse = await request.delete(
+      `https://api.github.com/repos/${item.owner}/${item.name}/git/refs/heads/${encodedBranchName}`,
+      {
+        headers,
+      },
+    );
     if (!deleteBranchResponse.ok()) {
-      throw new Error(`Unable to delete temporary branch ${item.cleanup.branchName} from ${item.fullName}: HTTP ${deleteBranchResponse.status()}`);
+      throw new Error(
+        `Unable to delete temporary branch ${item.cleanup.branchName} from ${item.fullName}: HTTP ${deleteBranchResponse.status()}`,
+      );
     }
   }
 }
 
-async function addTopicToRepo(request: APIRequestContext, repo: Repo, topic: string): Promise<void> {
+async function addTopicToRepo(
+  request: APIRequestContext,
+  repo: Repo,
+  topic: string,
+): Promise<void> {
   const [owner, name] = repo.full_name.split("/");
-  const topics = [...new Set([...repo.topics, topic])].sort((left, right) => left.localeCompare(right));
+  const topics = [...new Set([...repo.topics, topic])].sort((left, right) =>
+    left.localeCompare(right),
+  );
   const response = await request.put(`/api/github/repos/${owner}/${name}/topics`, {
-    data: { topics }
+    data: { topics },
   });
   if (!response.ok()) {
     throw new Error(`Unable to add topic ${topic} to ${repo.full_name}: HTTP ${response.status()}`);
@@ -1008,7 +1257,9 @@ async function addTopicToRepo(request: APIRequestContext, repo: Repo, topic: str
 }
 
 async function openSidebarAssignmentDialog(page: Page, repoFullName: string): Promise<Locator> {
-  await page.getByTestId(`sidebar-repo-${normalizedRepoTestId(repoFullName)}`).click({ button: "right" });
+  await page
+    .getByTestId(`sidebar-repo-${normalizedRepoTestId(repoFullName)}`)
+    .click({ button: "right" });
   const manageProjects = page.getByRole("menuitem", { name: "Manage Projects" });
   await expect(manageProjects).toBeVisible({ timeout: 5_000 });
   await manageProjects.click();
@@ -1017,7 +1268,11 @@ async function openSidebarAssignmentDialog(page: Page, repoFullName: string): Pr
   return dialog;
 }
 
-async function createProjectFromAssignmentDialog(page: Page, repoFullName: string, projectName: string): Promise<void> {
+async function createProjectFromAssignmentDialog(
+  page: Page,
+  repoFullName: string,
+  projectName: string,
+): Promise<void> {
   const dialog = await openSidebarAssignmentDialog(page, repoFullName);
   await dialog.getByTestId("project-assignment-create-input").fill(projectName);
   await dialog.getByTestId("project-assignment-create-button").click();
@@ -1026,7 +1281,7 @@ async function createProjectFromAssignmentDialog(page: Page, repoFullName: strin
 async function assertVisibleRowsCarryLabel(
   rows: Locator,
   labelTestId: string,
-  labelName: string
+  labelName: string,
 ): Promise<void> {
   await expect(rows.first()).toBeVisible();
   const rowCount = await rows.count();
@@ -1035,7 +1290,9 @@ async function assertVisibleRowsCarryLabel(
     const row = rows.nth(index);
     if (await row.isVisible()) {
       visibleRows += 1;
-      await expect(row.getByTestId(labelTestId).filter({ hasText: labelName }).first()).toBeVisible();
+      await expect(
+        row.getByTestId(labelTestId).filter({ hasText: labelName }).first(),
+      ).toBeVisible();
     }
   }
   assert(visibleRows > 0, `At least one visible row is required for label ${labelName}.`);
@@ -1048,7 +1305,9 @@ test("reopened Inbox renders cached items while live refresh is active", async (
     throw new Error("GitHub user context was not available while building cache assertions.");
   }
 
-  const reposPayload = await (await page.request.get("/api/github/repos")).json() as ReposResponse;
+  const reposPayload = (await (
+    await page.request.get("/api/github/repos")
+  ).json()) as ReposResponse;
   const signature = reposPayload.repos
     .map((repo) => `${repo.full_name}:${repo.latest_commit_at}`)
     .sort()
@@ -1057,9 +1316,14 @@ test("reopened Inbox renders cached items while live refresh is active", async (
   let cacheCandidate: CachedInboxItem | null = null;
   for (const repo of reposPayload.repos) {
     const [owner, name] = repo.full_name.split("/");
-    const issuesPayload = await (await page.request.get(`/api/github/repos/${owner}/${name}/issues`)).json() as
-      ApiIssueLike[] | { error: string };
-    if (Array.isArray(issuesPayload) && issuesPayload.length > 0 && isApiIssueLike(issuesPayload[0])) {
+    const issuesPayload = (await (
+      await page.request.get(`/api/github/repos/${owner}/${name}/issues`)
+    ).json()) as ApiIssueLike[] | { error: string };
+    if (
+      Array.isArray(issuesPayload) &&
+      issuesPayload.length > 0 &&
+      isApiIssueLike(issuesPayload[0])
+    ) {
       const issue = issuesPayload[0];
       cacheCandidate = {
         number: issue.number,
@@ -1069,7 +1333,7 @@ test("reopened Inbox renders cached items while live refresh is active", async (
         updated_at: issue.updated_at,
         user: {
           login: issue.user.login,
-          avatar_url: issue.user.avatar_url
+          avatar_url: issue.user.avatar_url,
         },
         repoName: name,
         repoFullName: repo.full_name,
@@ -1077,14 +1341,14 @@ test("reopened Inbox renders cached items while live refresh is active", async (
         compositeId: `issue-${repo.full_name}-${issue.number}`,
         comments: issue.comments,
         labels: issue.labels.map((label) => ({ name: label.name, color: label.color })),
-        type: "issue"
+        type: "issue",
       };
       break;
     }
 
-    const prsPayload = await (await page.request.get(`/api/github/repos/${owner}/${name}/prs`)).json() as
-      | ApiPullRequest[]
-      | { error: string };
+    const prsPayload = (await (
+      await page.request.get(`/api/github/repos/${owner}/${name}/prs`)
+    ).json()) as ApiPullRequest[] | { error: string };
     if (Array.isArray(prsPayload) && prsPayload.length > 0 && isApiIssueLike(prsPayload[0])) {
       const pr = prsPayload[0];
       cacheCandidate = {
@@ -1095,7 +1359,7 @@ test("reopened Inbox renders cached items while live refresh is active", async (
         updated_at: pr.updated_at,
         user: {
           login: pr.user.login,
-          avatar_url: pr.user.avatar_url
+          avatar_url: pr.user.avatar_url,
         },
         repoName: name,
         repoFullName: repo.full_name,
@@ -1103,7 +1367,7 @@ test("reopened Inbox renders cached items while live refresh is active", async (
         comments: pr.comments,
         labels: pr.labels.map((label) => ({ name: label.name, color: label.color })),
         type: "pr",
-        compositeId: `pr-${repo.full_name}-${pr.number}`
+        compositeId: `pr-${repo.full_name}-${pr.number}`,
       };
       break;
     }
@@ -1117,11 +1381,14 @@ test("reopened Inbox renders cached items while live refresh is active", async (
   const seededCache = {
     repoSignature: signature,
     cachedAt: new Date().toISOString(),
-    items: [cacheCandidate]
+    items: [cacheCandidate],
   };
-  await page.addInitScript(({ key, cache }) => {
-    localStorage.setItem(key, JSON.stringify(cache));
-  }, { key: cacheKey, cache: seededCache });
+  await page.addInitScript(
+    ({ key, cache }) => {
+      localStorage.setItem(key, JSON.stringify(cache));
+    },
+    { key: cacheKey, cache: seededCache },
+  );
 
   let delayedLiveRefreshCalls = 0;
   let releaseRefresh: () => void = () => {};
@@ -1145,7 +1412,10 @@ test("reopened Inbox renders cached items while live refresh is active", async (
   await expect.poll(() => delayedLiveRefreshCalls).toBeGreaterThan(0);
 });
 
-test("real PR detail layout can be resized without obscuring security sidebar", async ({ page, request }) => {
+test("real PR detail layout can be resized without obscuring security sidebar", async ({
+  page,
+  request,
+}) => {
   await page.goto("/", { waitUntil: "domcontentloaded" });
   const selectedPR = await discoverOpenPullRequest(request);
   if (!selectedPR) {
@@ -1191,39 +1461,50 @@ test("real PR detail layout can be resized without obscuring security sidebar", 
   await expect(rightPanel.getByText("Security Alerts", { exact: true })).toBeVisible();
   await expect(rightPanel.getByText(/CI Check suites/i)).toBeVisible();
   await expect(
-    rightPanel.getByText(/No GitHub security alerts reported|\d+ security alerts|Not enabled/).first()
+    rightPanel
+      .getByText(/No GitHub security alerts reported|\d+ security alerts|Not enabled/)
+      .first(),
   ).toBeVisible();
 });
 
-test("PR details endpoint fails loudly when security telemetry is unavailable", async ({ request }) => {
+test("PR details endpoint fails loudly when security telemetry is unavailable", async ({
+  request,
+}) => {
   const selectedPR = await discoverOpenPullRequest(request);
   if (!selectedPR) {
     throw new Error("No open pull request fixture found for PR details endpoint proof.");
   }
 
-  const detailsResponse = await request.get(`/api/github/repos/${selectedPR.owner}/${selectedPR.name}/prs/${selectedPR.number}/details`);
+  const detailsResponse = await request.get(
+    `/api/github/repos/${selectedPR.owner}/${selectedPR.name}/prs/${selectedPR.number}/details`,
+  );
   if (!detailsResponse.ok()) {
     expect(detailsResponse.status()).toBeGreaterThanOrEqual(400);
     return;
   }
 
-  const detailsPayload = await detailsResponse.json() as PRDetailsResponse;
+  const detailsPayload = (await detailsResponse.json()) as PRDetailsResponse;
   expect(detailsPayload.ci_status).toBeTruthy();
   expect(detailsPayload.ci_status?.security_alerts).toBeDefined();
   expect(detailsPayload.ci_status?.security_alerts?.totalOpen).toBeGreaterThanOrEqual(0);
 });
 
-test("PR detail surfaces a not-enabled signal for repositories with security scanning unconfigured", async ({ page, request }) => {
+test("PR detail surfaces a not-enabled signal for repositories with security scanning unconfigured", async ({
+  page,
+  request,
+}) => {
   const selectedPR = await discoverPullRequestWithUnconfiguredScanner(request);
   if (!selectedPR) {
-    throw new Error("No open PR found whose repository reports an unconfigured security scanner (403/404) for the not-enabled e2e proof.");
+    throw new Error(
+      "No open PR found whose repository reports an unconfigured security scanner (403/404) for the not-enabled e2e proof.",
+    );
   }
 
-  // The server must distinguish "feature not configured" from "zero alerts": at least one
-  // class is configured:false, and totalOpen sums only configured classes.
-  const detailsResponse = await request.get(`/api/github/repos/${selectedPR.owner}/${selectedPR.name}/prs/${selectedPR.number}/details`);
+  const detailsResponse = await request.get(
+    `/api/github/repos/${selectedPR.owner}/${selectedPR.name}/prs/${selectedPR.number}/details`,
+  );
   expect(detailsResponse.ok()).toBeTruthy();
-  const detailsPayload = await detailsResponse.json() as PRDetailsResponse;
+  const detailsPayload = (await detailsResponse.json()) as PRDetailsResponse;
   const alerts = detailsPayload.ci_status?.security_alerts;
   expect(alerts).toBeDefined();
   expect(hasUnconfiguredSecurityClass(detailsPayload)).toBe(true);
@@ -1232,17 +1513,16 @@ test("PR detail surfaces a not-enabled signal for repositories with security sca
   await page.goto("/", { waitUntil: "domcontentloaded" });
   await openPullRequestPanel(page, selectedPR);
 
-  // The detail layout still renders (the 403/404 is not a hard failure). The details
-  // endpoint for a repo with unconfigured scanners still performs the full upstream fan-out
-  // (check suites + review threads), so allow extra time for the panel to settle.
   await expect(page.getByTestId("pr-detail-main-panel")).toBeVisible({ timeout: 45_000 });
   const rightPanel = page.getByTestId("pr-detail-sidebar");
   await expect(rightPanel).toBeVisible();
-  // ... and the unconfigured scanner is surfaced distinctly, not shown as a 0 count.
   await expect(rightPanel.getByText("Not enabled").first()).toBeVisible();
 });
 
-test("issue and PR detail views load summary from single-item endpoints", async ({ page, request }) => {
+test("issue and PR detail views load summary from single-item endpoints", async ({
+  page,
+  request,
+}) => {
   const selectedIssue = await discoverOpenIssue(request);
   if (!selectedIssue) {
     throw new Error("No open issue fixture found for single-item issue loading e2e proof.");
@@ -1258,7 +1538,7 @@ test("issue and PR detail views load summary from single-item endpoints", async 
     issueSingle: 0,
     issueComments: 0,
     prList: 0,
-    prSingle: 0
+    prSingle: 0,
   };
 
   await page.route(/\/api\/github\/repos\/[^/]+\/[^/]+\/(issues|prs).*/, async (route) => {
@@ -1296,9 +1576,6 @@ test("issue and PR detail views load summary from single-item endpoints", async 
   const prRepo = selectedPR.fullName.replace(/\//g, "-");
   const prRepoRow = page.getByTestId(`sidebar-repo-${prRepo}`);
   const prSubfolder = page.getByTestId(`sidebar-subfolder-${prRepo}-prs`);
-  // The repo tree row toggles expansion on click. When the open PR and the open issue
-  // live in the same repository, that repo is already expanded from the issue phase, so
-  // only click to expand when the PRs subfolder is not already present.
   if (!(await prSubfolder.isVisible())) {
     await prRepoRow.click({ position: { x: 8, y: 8 } });
   }
@@ -1320,7 +1597,9 @@ test("issue and PR detail views load summary from single-item endpoints", async 
   expect(calls.prList).toBe(0);
 });
 
-test("single-item endpoints fail loudly when resource shape or id is wrong", async ({ request }) => {
+test("single-item endpoints fail loudly when resource shape or id is wrong", async ({
+  request,
+}) => {
   const selectedIssue = await discoverOpenIssue(request);
   if (!selectedIssue) {
     throw new Error("No open issue fixture found for single-item negative-path e2e proof.");
@@ -1331,30 +1610,38 @@ test("single-item endpoints fail loudly when resource shape or id is wrong", asy
     throw new Error("No open pull request fixture found for single-item negative-path e2e proof.");
   }
 
-  const issueShapeRes = await request.get(`/api/github/repos/${selectedPR.owner}/${selectedPR.name}/issues/${selectedPR.number}`);
+  const issueShapeRes = await request.get(
+    `/api/github/repos/${selectedPR.owner}/${selectedPR.name}/issues/${selectedPR.number}`,
+  );
   expect(issueShapeRes.status()).toBe(400);
 
-  const missingIssueRes = await request.get(`/api/github/repos/${selectedIssue.owner}/${selectedIssue.name}/issues/0`);
+  const missingIssueRes = await request.get(
+    `/api/github/repos/${selectedIssue.owner}/${selectedIssue.name}/issues/0`,
+  );
   expect(missingIssueRes.ok()).toBeFalsy();
 
-  const missingPrRes = await request.get(`/api/github/repos/${selectedIssue.owner}/${selectedIssue.name}/prs/0`);
+  const missingPrRes = await request.get(
+    `/api/github/repos/${selectedIssue.owner}/${selectedIssue.name}/prs/0`,
+  );
   expect(missingPrRes.ok()).toBeFalsy();
 });
 
-test("issue detail panel surfaces a distinguishable error when the single-item load fails", async ({ page, request }) => {
+test("issue detail panel surfaces a distinguishable error when the single-item load fails", async ({
+  page,
+  request,
+}) => {
   const selectedIssue = await discoverOpenIssue(request);
   if (!selectedIssue) {
     throw new Error("No open issue fixture found for issue-detail failure-surfacing e2e proof.");
   }
 
-  // Force the single-issue endpoint to fail so the detail panel must distinguish a load
-  // failure from an empty/no-data state. The list endpoint stays live so the issue row
-  // renders and can be opened.
   await page.route(/\/api\/github\/repos\/[^/]+\/[^/]+\/issues\/\d+$/, async (route) => {
     await route.fulfill({
       status: 500,
       contentType: "application/json",
-      body: JSON.stringify({ error: "Injected single-issue failure for distinguishable-error proof." })
+      body: JSON.stringify({
+        error: "Injected single-issue failure for distinguishable-error proof.",
+      }),
     });
   });
 
@@ -1372,25 +1659,29 @@ test("issue detail panel surfaces a distinguishable error when the single-item l
   await expect(issueRow).toBeVisible();
   await issueRow.first().click();
 
-  // A distinguishable failure names the specific item that failed to load (issue #N),
-  // which the conflated null-state placeholder does not do.
   const failureNotice = page.getByText(`Failed to load issue #${selectedIssue.number}`);
   await expect(failureNotice).toBeVisible();
-  // Tailwind v4 emits the red-400 error color in the oklch color space.
   await expect(failureNotice).toHaveCSS("color", "oklch(0.704 0.191 22.216)");
 });
 
-test("PR detail panel surfaces a distinguishable error when the single-item load fails", async ({ page, request }) => {
+test("PR detail panel surfaces a distinguishable error when the single-item load fails", async ({
+  page,
+  request,
+}) => {
   const selectedPR = await discoverOpenPullRequest(request);
   if (!selectedPR) {
-    throw new Error("No open pull request fixture found for PR-detail failure-surfacing e2e proof.");
+    throw new Error(
+      "No open pull request fixture found for PR-detail failure-surfacing e2e proof.",
+    );
   }
 
   await page.route(/\/api\/github\/repos\/[^/]+\/[^/]+\/prs\/\d+$/, async (route) => {
     await route.fulfill({
       status: 500,
       contentType: "application/json",
-      body: JSON.stringify({ error: "Injected single-PR failure for distinguishable-error proof." })
+      body: JSON.stringify({
+        error: "Injected single-PR failure for distinguishable-error proof.",
+      }),
     });
   });
 
@@ -1399,14 +1690,16 @@ test("PR detail panel surfaces a distinguishable error when the single-item load
 
   const failureNotice = page.getByText(`Failed to load pull request #${selectedPR.number}`);
   await expect(failureNotice).toBeVisible();
-  // Tailwind v4 emits the red-400 error color in the oklch color space.
   await expect(failureNotice).toHaveCSS("color", "oklch(0.704 0.191 22.216)");
 });
 
-test("rapid repo project assignments settle to server-canonical project state", async ({ page, request }) => {
+test("rapid repo project assignments settle to server-canonical project state", async ({
+  page,
+  request,
+}) => {
   const projectName = `e2e-project-${Date.now()}`;
   const projectTopic = normalizeProjectTopicName(projectName);
-  const reposResponse = await (await request.get("/api/github/repos")).json() as ReposResponse;
+  const reposResponse = (await (await request.get("/api/github/repos")).json()) as ReposResponse;
   const targetRepos = reposResponse.repos.slice(0, 3).map((repo) => repo.full_name);
 
   try {
@@ -1416,17 +1709,22 @@ test("rapid repo project assignments settle to server-canonical project state", 
       await createProjectFromAssignmentDialog(page, repoFullName, projectName);
     }
 
-    await expect.poll(async () => {
-      const tags = await (await request.get("/api/github/projects")).json() as ProjectTag[];
-      return tags.find((tag) => tag.id === projectTopic)?.repos.length ?? 0;
-    }).toBe(3);
+    await expect
+      .poll(async () => {
+        const tags = (await (await request.get("/api/github/projects")).json()) as ProjectTag[];
+        return tags.find((tag) => tag.id === projectTopic)?.repos.length ?? 0;
+      })
+      .toBe(3);
   } finally {
     await request.delete(`/api/github/projects/${projectTopic}`);
   }
 });
 
-test("opening a project dashboard does not apply the explorer project filter", async ({ page, request }) => {
-  const reposResponse = await (await request.get("/api/github/repos")).json() as ReposResponse;
+test("opening a project dashboard does not apply the explorer project filter", async ({
+  page,
+  request,
+}) => {
+  const reposResponse = (await (await request.get("/api/github/repos")).json()) as ReposResponse;
   const projectName = `e2e-dashboard-${Date.now()}`;
   const projectTopic = normalizeProjectTopicName(projectName);
   const projectRepo = reposResponse.repos[0].full_name;
@@ -1447,7 +1745,10 @@ test("opening a project dashboard does not apply the explorer project filter", a
   }
 });
 
-test("repo right-click menu can create a project containing that repo", async ({ page, request }) => {
+test("repo right-click menu can create a project containing that repo", async ({
+  page,
+  request,
+}) => {
   const projectName = `e2e-context-${Date.now()}`;
   const projectTopic = normalizeProjectTopicName(projectName);
 
@@ -1456,12 +1757,17 @@ test("repo right-click menu can create a project containing that repo", async ({
     await page.getByRole("button", { name: /^Repos \d+/ }).click();
     const firstRepoRow = page.locator("[data-testid^='sidebar-repo-']").first();
     await expect(firstRepoRow).toBeVisible();
-    const projectRepo = await firstRepoRow.locator("[title^='dzackgarza/']").first().getAttribute("title");
+    const projectRepo = await firstRepoRow
+      .locator("[title^='dzackgarza/']")
+      .first()
+      .getAttribute("title");
     if (!projectRepo) {
       throw new Error("Visible sidebar repository row did not expose a full repository name.");
     }
     const projectRepoUrl = `https://github.com/${projectRepo}`;
-    await page.getByTestId(`sidebar-repo-${normalizedRepoTestId(projectRepo)}`).click({ button: "right" });
+    await page
+      .getByTestId(`sidebar-repo-${normalizedRepoTestId(projectRepo)}`)
+      .click({ button: "right" });
     await expect(page.getByTestId("context-open-github")).toHaveAttribute("href", projectRepoUrl);
     const manageProjects = page.getByRole("menuitem", { name: "Manage Projects" });
     await expect(manageProjects).toBeVisible({ timeout: 5_000 });
@@ -1470,46 +1776,55 @@ test("repo right-click menu can create a project containing that repo", async ({
     await dialog.getByTestId("project-assignment-create-input").fill(projectName);
     await dialog.getByTestId("project-assignment-create-button").click();
 
-    await expect.poll(async () => {
-      const tags = await (await request.get("/api/github/projects")).json() as ProjectTag[];
-      return tags.find((tag) => tag.name === projectTopic)?.repos;
-    }).toEqual([projectRepo]);
+    await expect
+      .poll(async () => {
+        const tags = (await (await request.get("/api/github/projects")).json()) as ProjectTag[];
+        return tags.find((tag) => tag.name === projectTopic)?.repos;
+      })
+      .toEqual([projectRepo]);
   } finally {
     await request.delete(`/api/github/projects/${projectTopic}`);
   }
 });
 
-test("explorer right-click popup renders the canonical repo card clamped to the viewport", async ({ page, request }) => {
-  const reposPayload = await (await request.get("/api/github/repos")).json() as ReposResponse;
+test("explorer right-click popup renders the canonical repo card clamped to the viewport", async ({
+  page,
+  request,
+}) => {
+  const reposPayload = (await (await request.get("/api/github/repos")).json()) as ReposResponse;
   const targetRepo = reposPayload.repos[0];
   if (!targetRepo) {
     throw new Error("At least one live repository is required to prove the explorer card popup.");
   }
 
-  // Constrain the viewport height so a popup anchored at the cursor near the card's
-  // bottom would overflow the bottom edge unless it is clamped into the viewport.
   await page.setViewportSize({ width: 1280, height: 520 });
   await page.goto("/", { waitUntil: "domcontentloaded" });
   await page.getByRole("button", { name: /^Repos \d+/ }).click();
   const explorerSurface = page.locator(".dockview-theme-abyss");
 
-  const gridCard = explorerSurface.getByTestId("repo-card").filter({ hasText: targetRepo.full_name }).first();
+  const gridCard = explorerSurface
+    .getByTestId("repo-card")
+    .filter({ hasText: targetRepo.full_name })
+    .first();
   await expect(gridCard).toBeVisible();
   const gridBox = await gridCard.boundingBox();
   assert(gridBox, "Grid repo card bounding box is required to anchor the right-click.");
-  await gridCard.click({ button: "right", position: { x: gridBox.width - 6, y: gridBox.height - 6 } });
+  await gridCard.click({
+    button: "right",
+    position: { x: gridBox.width - 6, y: gridBox.height - 6 },
+  });
 
-  // The popup is a positioned container rendering the SAME canonical repo card, not a
-  // bespoke menu. It must expose the card's metadata and actions.
   const popup = page.getByTestId("repo-context-popup");
   await expect(popup).toBeVisible();
   const popupCard = popup.getByTestId("repo-card");
   await expect(popupCard).toBeVisible();
   await expect(popupCard.getByText(targetRepo.full_name)).toBeVisible();
   await expect(popupCard.getByRole("button", { name: /^Open repository dashboard/ })).toBeVisible();
-  await expect(popupCard.getByRole("link", { name: "GitHub" })).toHaveAttribute("href", targetRepo.html_url);
+  await expect(popupCard.getByRole("link", { name: "GitHub" })).toHaveAttribute(
+    "href",
+    targetRepo.html_url,
+  );
 
-  // The popup must stay fully inside the viewport rather than overflow at the cursor.
   const popupBox = await popup.boundingBox();
   const viewport = page.viewportSize();
   assert(popupBox && viewport, "Popup bounding box and viewport size are required.");
@@ -1518,12 +1833,13 @@ test("explorer right-click popup renders the canonical repo card clamped to the 
   expect(popupBox.x + popupBox.width).toBeLessThanOrEqual(viewport.width + 1);
   expect(popupBox.y + popupBox.height).toBeLessThanOrEqual(viewport.height + 1);
 
-  // The popup card's Manage projects action launches the canonical assignment dialog.
   await popupCard.getByRole("button", { name: "Manage projects" }).click();
   await expect(page.getByTestId("project-assignment-dialog")).toBeVisible();
 });
 
-test("repo control plane answers the MVP active-work, PR claim, local resume, and QC questions", async ({ page }) => {
+test("repo control plane answers the MVP active-work, PR claim, local resume, and QC questions", async ({
+  page,
+}) => {
   await page.goto("/", { waitUntil: "domcontentloaded" });
 
   await expect(page.getByText("Inbox")).toBeVisible({ timeout: 60_000 });
@@ -1544,5 +1860,9 @@ test("repo control plane answers the MVP active-work, PR claim, local resume, an
   await expect(controlPlane.getByText(/#15/).first()).toBeVisible();
   await expect(controlPlane.getByText("/tmp/github-dashboard-mvp-pr").first()).toBeVisible();
   await expect(controlPlane.getByText("draft/mvp-dashboard-control-plane").first()).toBeVisible();
-  await expect(controlPlane.getByText(/current|stale|misconfigured|blocked_upstream|unverifiable|intentional_exception/).first()).toBeVisible();
+  await expect(
+    controlPlane
+      .getByText(/current|stale|misconfigured|blocked_upstream|unverifiable|intentional_exception/)
+      .first(),
+  ).toBeVisible();
 });

@@ -1,34 +1,33 @@
-import React, { useState, useEffect, useCallback } from "react";
 import {
-  ExternalLink,
-  MessageSquare,
-  FileCode,
-  Clock,
-  CheckCircle,
-  XCircle,
-  AlertTriangle,
-  Loader2,
-  Calendar,
-  Compass,
-  ArrowRight,
   Activity,
+  ArrowRight,
+  Calendar,
+  CheckCircle,
+  Clock,
+  Compass,
+  ExternalLink,
+  FileCode,
   History,
-  Workflow,
   Link2,
-  ShieldCheck
+  Loader2,
+  MessageSquare,
+  ShieldCheck,
+  Workflow,
+  XCircle,
 } from "lucide-react";
-import { Group as PanelGroup, Panel, Separator as PanelResizeHandle } from "react-resizable-panels";
-import { PullRequest, DiffFile, Comment } from "../types";
+import React, { useCallback, useEffect, useState } from "react";
+import { Panel, Group as PanelGroup, Separator as PanelResizeHandle } from "react-resizable-panels";
+import { useWorkspace } from "../context/WorkspaceContext";
+import type { Comment, DiffFile, PullRequest } from "../types";
 import MarkdownViewer from "./MarkdownViewer";
 import SecurityAlertsPanel from "./SecurityAlertsPanel";
-import { useWorkspace } from "../context/WorkspaceContext";
 import { WorkspaceBreadcrumbs } from "./WorkspacePrimitives";
 
 interface PRDetailViewProps {
   owner: string;
   repoName: string;
   pr: PullRequest;
-  onRefreshItem: () => void;
+  onRefreshItem: () => Promise<void>;
 }
 
 interface PRReviewThread {
@@ -49,12 +48,7 @@ interface PRReviewThread {
   } | null;
 }
 
-export default function PRDetailView({
-  owner,
-  repoName,
-  pr,
-  onRefreshItem
-}: PRDetailViewProps) {
+export default function PRDetailView({ owner, repoName, pr, onRefreshItem }: PRDetailViewProps) {
   const fullName = `${owner}/${repoName}`;
   const { openRepo, openProject, openRepositoryExplorer, projectTags } = useWorkspace();
   const repoProjects = projectTags.filter((project) => project.repos.includes(fullName));
@@ -92,13 +86,17 @@ export default function PRDetailView({
         throw new Error(`PR details endpoint failed with ${res.status}`);
       }
       const data = await res.json();
-      if (!data.ci_status?.security_alerts) throw new Error("PR details response did not contain security telemetry.");
+      if (!data.ci_status?.security_alerts) {
+        throw new Error("PR details response did not contain security telemetry.");
+      }
       setPrDetail(data);
       if (data.diff && data.diff.length > 0) {
         setSelectedDiffFile(data.diff[0]);
       }
     } catch (err) {
-      setPrDetailError(`Failed to load pull request details: ${err instanceof Error ? err.message : String(err)}`);
+      setPrDetailError(
+        `Failed to load pull request details: ${err instanceof Error ? err.message : String(err)}`,
+      );
     } finally {
       setLoading(false);
     }
@@ -108,7 +106,9 @@ export default function PRDetailView({
     setLoadingComments(true);
     setCommentsError(null);
     try {
-      const res = await fetch(`/api/github/repos/${owner}/${repoName}/issues/${pr.number}/comments`);
+      const res = await fetch(
+        `/api/github/repos/${owner}/${repoName}/issues/${pr.number}/comments`,
+      );
       if (!res.ok) {
         throw new Error(`Comments endpoint failed with ${res.status}`);
       }
@@ -118,7 +118,9 @@ export default function PRDetailView({
       }
       setComments(data);
     } catch (err) {
-      setCommentsError(`Failed to load comments: ${err instanceof Error ? err.message : String(err)}`);
+      setCommentsError(
+        `Failed to load comments: ${err instanceof Error ? err.message : String(err)}`,
+      );
     } finally {
       setLoadingComments(false);
     }
@@ -128,7 +130,9 @@ export default function PRDetailView({
     setLoadingReviewThreads(true);
     setReviewThreadsError(null);
     try {
-      const res = await fetch(`/api/github/repos/${owner}/${repoName}/prs/${pr.number}/review-threads`);
+      const res = await fetch(
+        `/api/github/repos/${owner}/${repoName}/prs/${pr.number}/review-threads`,
+      );
       const data = await res.json();
 
       if (Array.isArray(data)) {
@@ -136,9 +140,13 @@ export default function PRDetailView({
         return;
       }
 
-      setReviewThreadsError(typeof data?.error === "string" ? data.error : "Failed to load unresolved review threads.");
+      setReviewThreadsError(
+        typeof data?.error === "string" ? data.error : "Failed to load unresolved review threads.",
+      );
     } catch (err) {
-      setReviewThreadsError(`Failed to load unresolved review threads: ${err instanceof Error ? err.message : String(err)}`);
+      setReviewThreadsError(
+        `Failed to load unresolved review threads: ${err instanceof Error ? err.message : String(err)}`,
+      );
     } finally {
       setLoadingReviewThreads(false);
     }
@@ -153,44 +161,58 @@ export default function PRDetailView({
   const handleResolveThread = async (threadId: string) => {
     setResolvingThreadId(threadId);
     try {
-      const res = await fetch(`/api/github/repos/${owner}/${repoName}/prs/${pr.number}/review-threads/resolve`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ threadId })
-      });
+      const res = await fetch(
+        `/api/github/repos/${owner}/${repoName}/prs/${pr.number}/review-threads/resolve`,
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ threadId }),
+        },
+      );
 
       if (!res.ok) {
         const data = await res.json();
-        throw new Error(typeof data?.error === "string" ? data.error : "Failed to resolve review thread.");
+        throw new Error(
+          typeof data?.error === "string" ? data.error : "Failed to resolve review thread.",
+        );
       }
 
       setReviewThreads((prev) => prev.filter((thread) => thread.id !== threadId));
     } catch (err) {
-      setReviewThreadsError(`Failed to resolve selected review thread: ${err instanceof Error ? err.message : String(err)}`);
+      setReviewThreadsError(
+        `Failed to resolve selected review thread: ${err instanceof Error ? err.message : String(err)}`,
+      );
     } finally {
       setResolvingThreadId(null);
     }
   };
 
   const handlePostComment = async () => {
-    if (!newCommentBody.trim()) return;
+    if (!newCommentBody.trim()) {
+      return;
+    }
     setPostingComment(true);
     setPostCommentError(null);
     try {
-      const res = await fetch(`/api/github/repos/${owner}/${repoName}/issues/${pr.number}/comments`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ body: newCommentBody })
-      });
+      const res = await fetch(
+        `/api/github/repos/${owner}/${repoName}/issues/${pr.number}/comments`,
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ body: newCommentBody }),
+        },
+      );
       if (!res.ok) {
         throw new Error(`Comment post failed with ${res.status}`);
       }
       const posted = await res.json();
       setComments((prev) => [...prev, posted]);
       setNewCommentBody("");
-      onRefreshItem();
+      await onRefreshItem();
     } catch (err) {
-      setPostCommentError(`Failed to post comment: ${err instanceof Error ? err.message : String(err)}`);
+      setPostCommentError(
+        `Failed to post comment: ${err instanceof Error ? err.message : String(err)}`,
+      );
     } finally {
       setPostingComment(false);
     }
@@ -225,7 +247,10 @@ export default function PRDetailView({
     }
 
     return (
-      <div key={index} className={`px-4 py-0.5 border-b border-gray-905/10 font-mono text-[11px] leading-relaxed select-text font-medium ${style}`}>
+      <div
+        key={index}
+        className={`px-4 py-0.5 border-b border-gray-905/10 font-mono text-[11px] leading-relaxed select-text font-medium ${style}`}
+      >
         {line}
       </div>
     );
@@ -233,7 +258,6 @@ export default function PRDetailView({
 
   return (
     <div className="flex-1 flex flex-col bg-[#1e1e1e] text-[#cccccc] font-sans h-full select-text min-h-0">
-
       <div className="p-4 border-b border-[#3e3e3e] shrink-0 bg-[#252526] select-none">
         <div className="flex items-start justify-between gap-4">
           <div className="min-w-0">
@@ -242,7 +266,7 @@ export default function PRDetailView({
                 items={[
                   { label: "Repositories", onClick: openRepositoryExplorer },
                   { label: fullName, onClick: () => openRepo(fullName) },
-                  { label: `Pull Request #${pr.number}` }
+                  { label: `Pull Request #${pr.number}` },
                 ]}
               />
             </div>
@@ -272,7 +296,7 @@ export default function PRDetailView({
             {new Date(pr.created_at).toLocaleDateString(undefined, {
               year: "numeric",
               month: "short",
-              day: "numeric"
+              day: "numeric",
             })}
           </span>
 
@@ -281,8 +305,8 @@ export default function PRDetailView({
               ciState === "success"
                 ? "bg-emerald-950/40 text-emerald-400 border-emerald-900"
                 : ciState === "failure"
-                ? "bg-red-950/40 text-red-400 border-red-900"
-                : "bg-amber-950/40 text-amber-400 border-amber-900"
+                  ? "bg-red-950/40 text-red-400 border-red-900"
+                  : "bg-amber-950/40 text-amber-400 border-amber-900"
             }`}
             title="Continuous Integration status summary"
           >
@@ -316,7 +340,9 @@ export default function PRDetailView({
           <button
             onClick={() => setActiveSubTab("conversation")}
             className={`px-3 py-1 rounded hover:bg-gray-800 transition-colors font-medium flex items-center gap-2 cursor-pointer ${
-              activeSubTab === "conversation" ? "bg-[#37373d] text-white font-bold border border-[#3e3e3e]" : "text-gray-400 border border-transparent"
+              activeSubTab === "conversation"
+                ? "bg-[#37373d] text-white font-bold border border-[#3e3e3e]"
+                : "text-gray-400 border border-transparent"
             }`}
           >
             <MessageSquare size={13} />
@@ -325,7 +351,9 @@ export default function PRDetailView({
           <button
             onClick={() => setActiveSubTab("diff")}
             className={`px-3 py-1 rounded hover:bg-gray-800 transition-colors font-medium flex items-center gap-2 cursor-pointer ${
-              activeSubTab === "diff" ? "bg-[#37373d] text-white font-bold border border-[#3e3e3e]" : "text-gray-400 border border-transparent"
+              activeSubTab === "diff"
+                ? "bg-[#37373d] text-white font-bold border border-[#3e3e3e]"
+                : "text-gray-400 border border-transparent"
             }`}
           >
             <FileCode size={13} />
@@ -337,220 +365,244 @@ export default function PRDetailView({
       {loading ? (
         <div className="flex-1 flex flex-col items-center justify-center gap-3">
           <Loader2 className="animate-spin text-[#007acc]" size={32} />
-          <div className="text-xs text-gray-500 font-mono">Unpacking pull request differential tree...</div>
+          <div className="text-xs text-gray-500 font-mono">
+            Unpacking pull request differential tree...
+          </div>
         </div>
-      ) : prDetailError || !ciStatus ? (
+      ) : prDetailError !== null || !ciStatus ? (
         <div className="flex-1 flex items-center justify-center px-6 text-center text-xs text-red-400">
           {prDetailError ?? "Pull request security telemetry is unavailable."}
         </div>
       ) : (
         <PanelGroup orientation="horizontal" className="flex-1 min-h-0 flex overflow-hidden">
-          <Panel defaultSize="75%" minSize="15%" className="flex flex-col min-h-0 min-w-0 overflow-hidden">
-
+          <Panel
+            defaultSize="75%"
+            minSize="15%"
+            className="flex flex-col min-h-0 min-w-0 overflow-hidden"
+          >
             <div
               className="flex-1 flex flex-col min-h-0 min-w-0 overflow-y-auto overflow-x-hidden"
               data-testid="pr-detail-main-panel"
             >
-            {activeSubTab === "conversation" ? (
-              <div className="flex-1 overflow-y-auto p-5 space-y-5 custom-scrollbar bg-[#18181a]">
-
-                <div className="border border-gray-800/80 rounded bg-[#232325] overflow-hidden shadow-sm">
-                  <div className="bg-[#2d2d30] px-4 py-2 border-b border-gray-800 flex items-center justify-between text-xs select-none">
-                    <div className="flex items-center gap-2">
-                      <span className="font-semibold text-white">@{pr.user.login}</span>
-                      <span className="text-gray-500">submitted merger request</span>
+              {activeSubTab === "conversation" ? (
+                <div className="flex-1 overflow-y-auto p-5 space-y-5 custom-scrollbar bg-[#18181a]">
+                  <div className="border border-gray-800/80 rounded bg-[#232325] overflow-hidden shadow-sm">
+                    <div className="bg-[#2d2d30] px-4 py-2 border-b border-gray-800 flex items-center justify-between text-xs select-none">
+                      <div className="flex items-center gap-2">
+                        <span className="font-semibold text-white">@{pr.user.login}</span>
+                        <span className="text-gray-500">submitted merger request</span>
+                      </div>
+                      <span className="text-gray-500 font-mono">#{pr.number}</span>
                     </div>
-                    <span className="text-gray-500 font-mono">#{pr.number}</span>
+                    <div className="p-4 text-xs leading-relaxed text-gray-200 select-text font-sans break-words bg-[#1f1f21] markdown-body">
+                      {pr.body ? (
+                        <MarkdownViewer content={pr.body} />
+                      ) : (
+                        <em className="text-gray-500">
+                          No original pull request description registered.
+                        </em>
+                      )}
+                    </div>
                   </div>
-                  <div className="p-4 text-xs leading-relaxed text-gray-200 select-text font-sans break-words bg-[#1f1f21] markdown-body">
-                    {pr.body ? (
-                      <MarkdownViewer content={pr.body} />
+
+                  {pr.labels.length > 0 && (
+                    <div className="flex flex-wrap items-center gap-1.5 py-1 px-1 border-b border-gray-850 pb-3">
+                      <span className="text-[10px] font-mono text-gray-500 font-semibold uppercase pr-2 select-none">
+                        Labels Assigned:
+                      </span>
+                      {pr.labels.map((l) => (
+                        <span
+                          key={l.name}
+                          className="text-[10px] px-2.5 py-0.5 rounded font-mono font-bold"
+                          style={{
+                            backgroundColor: `#${l.color}15`,
+                            color: `#${l.color}`,
+                            border: `1px solid #${l.color}45`,
+                          }}
+                        >
+                          {l.name}
+                        </span>
+                      ))}
+                    </div>
+                  )}
+
+                  <div className="relative flex items-center justify-center py-2 select-none">
+                    <div className="absolute inset-0 flex items-center">
+                      <div className="w-full border-t border-gray-850" />
+                    </div>
+                    <span className="relative bg-[#18181a] px-3.5 text-[9.5px] font-mono text-gray-500 uppercase tracking-widest font-semibold flex items-center gap-1">
+                      <History size={12} className="text-gray-500" />
+                      Review Timeline Conversation
+                    </span>
+                  </div>
+
+                  {commentsError !== null && (
+                    <div className="mb-4 text-xs text-red-400 border border-red-900/60 rounded px-3 py-2">
+                      {commentsError}
+                    </div>
+                  )}
+                  {loadingComments ? (
+                    <div className="flex items-center justify-center py-8">
+                      <Loader2 className="animate-spin text-gray-500" size={20} />
+                    </div>
+                  ) : comments.length === 0 ? (
+                    <div className="text-center py-8 border border-dashed border-gray-800/60 rounded bg-[#1f1f21]/30 text-gray-500 text-xs select-none">
+                      No timeline discussions are posted yet.
+                    </div>
+                  ) : (
+                    <div className="space-y-4">
+                      {comments.map((comment) => (
+                        <div
+                          key={comment.id}
+                          className="border border-gray-800/80 rounded bg-[#1e1e20] overflow-hidden"
+                        >
+                          <div className="bg-[#29292c] px-3.5 py-2 border-b border-gray-800 flex items-center justify-between text-xs select-none font-sans">
+                            <div className="flex items-center gap-2">
+                              <strong className="font-semibold text-white">
+                                @{comment.user.login}
+                              </strong>
+                              <span className="text-gray-500">replied</span>
+                            </div>
+                            <span className="text-[10px] text-gray-500 font-mono">
+                              {new Date(comment.created_at).toLocaleDateString(undefined, {
+                                month: "short",
+                                day: "numeric",
+                                hour: "2-digit",
+                                minute: "2-digit",
+                              })}
+                            </span>
+                          </div>
+                          <div className="p-3.5 text-xs text-gray-200 font-sans break-words bg-[#1f1f21]/60 markdown-body font-normal">
+                            <MarkdownViewer content={comment.body} />
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+
+                  <div className="border border-gray-800 rounded-md bg-[#252526] p-4 space-y-3.5 shadow mt-6">
+                    <h3 className="text-xs font-mono font-bold text-white uppercase tracking-wider select-none">
+                      Add review comments
+                    </h3>
+                    {postCommentError !== null && (
+                      <div className="text-xs text-red-400 border border-red-900/60 rounded px-3 py-2">
+                        {postCommentError}
+                      </div>
+                    )}
+                    <textarea
+                      rows={3}
+                      placeholder="Type commentary here (Markdown supported)..."
+                      className="w-full bg-[#1e1e1e] border border-gray-800 focus:border-[#007acc] rounded p-3 text-xs text-white outline-none placeholder-gray-600 leading-relaxed font-sans"
+                      value={newCommentBody}
+                      onChange={(e) => setNewCommentBody(e.target.value)}
+                      disabled={postingComment}
+                    />
+                    <div className="flex justify-end">
+                      <button
+                        onClick={() => {
+                          void handlePostComment();
+                        }}
+                        disabled={postingComment || !newCommentBody.trim()}
+                        className="px-4.5 py-2 bg-[#007acc] hover:bg-[#0062a3] disabled:bg-gray-800 disabled:text-gray-650 text-white font-semibold rounded cursor-pointer text-xs flex items-center gap-1.5 transition-colors"
+                      >
+                        {postingComment && <Loader2 size={13} className="animate-spin shrink-0" />}
+                        Post comment review
+                      </button>
+                    </div>
+                  </div>
+                </div>
+              ) : (
+                <div className="flex-1 flex min-h-0 min-w-0 overflow-hidden">
+                  <div className="w-56 border-r border-[#2b2b2b] overflow-y-auto bg-[#1a1a1c] p-2 flex flex-col gap-1 shrink-0 select-none scrollbar-thin">
+                    <div className="text-[9.5px] font-bold font-mono tracking-wider text-gray-500 uppercase px-2 py-1 flex items-center gap-1 leading-none pb-1.5">
+                      <Compass size={11} className="text-gray-500" />
+                      <span>Differential Trees</span>
+                    </div>
+                    {fileDiffs.length === 0 ? (
+                      <div className="text-gray-500 italic p-2 text-center text-[10.5px]">
+                        No file alterations registered.
+                      </div>
                     ) : (
-                      <em className="text-gray-500">No original pull request description registered.</em>
+                      fileDiffs.map((df) => {
+                        const isSelected = selectedDiffFile?.file === df.file;
+                        return (
+                          <button
+                            key={df.file}
+                            onClick={() => setSelectedDiffFile(df)}
+                            className={`w-full text-left px-2 py-1.5 rounded text-[11px] font-mono leading-relaxed cursor-pointer transition-colors flex items-start justify-between gap-2 ${
+                              isSelected
+                                ? "bg-[#37373d] text-white border-l-2 border-[#007acc]"
+                                : "text-gray-400 hover:text-gray-200 hover:bg-[#28282b]"
+                            }`}
+                            title={df.file}
+                          >
+                            <span className="break-all">{df.file.split("/").pop()}</span>
+                            <span className="text-[9.5px] font-mono font-bold text-emerald-500 ml-1 shrink-0">
+                              +{df.additions}
+                            </span>
+                          </button>
+                        );
+                      })
+                    )}
+                  </div>
+
+                  <div className="flex-1 flex flex-col min-w-0 bg-[#161616] overflow-hidden">
+                    {selectedDiffFile ? (
+                      <div className="flex-1 flex flex-col min-h-0">
+                        <div className="px-4 py-2 bg-[#252526] border-b border-gray-900 flex items-center justify-between select-none text-xs shrink-0">
+                          <div className="flex items-center gap-1.5 font-mono text-gray-300">
+                            <FileCode size={13} className="text-[#007acc]" />
+                            <span className="font-semibold break-all">{selectedDiffFile.file}</span>
+                          </div>
+                          <div className="text-[10px] font-mono text-gray-500 shrink-0 select-none">
+                            <span className="text-emerald-400">
+                              +{selectedDiffFile.additions} additions
+                            </span>
+                            <span className="mx-1.5">•</span>
+                            <span className="text-red-400">
+                              -{selectedDiffFile.deletions} deletions
+                            </span>
+                          </div>
+                        </div>
+
+                        <div className="flex-1 overflow-auto p-0 font-mono text-xs select-text leading-relaxed bg-[#111111] scrollbar-thin">
+                          {selectedDiffFile.code ? (
+                            <div className="py-2 min-w-max">
+                              {selectedDiffFile.code
+                                .split("\n")
+                                .map((line, idx) => renderDiffLineElement(line, idx))}
+                            </div>
+                          ) : (
+                            <div className="text-gray-600 italic text-center p-8">
+                              No code differences to exhibit.
+                            </div>
+                          )}
+                        </div>
+                      </div>
+                    ) : (
+                      <div className="flex-1 flex flex-col items-center justify-center p-8 text-gray-500 select-none">
+                        <FileCode size={30} className="text-gray-600 mb-2" />
+                        <div>Select a differential file from tree explorer list.</div>
+                      </div>
                     )}
                   </div>
                 </div>
-
-                {pr.labels && pr.labels.length > 0 && (
-                  <div className="flex flex-wrap items-center gap-1.5 py-1 px-1 border-b border-gray-850 pb-3">
-                    <span className="text-[10px] font-mono text-gray-500 font-semibold uppercase pr-2 select-none">Labels Assigned:</span>
-                    {pr.labels.map((l) => (
-                      <span
-                        key={l.name}
-                        className="text-[10px] px-2.5 py-0.5 rounded font-mono font-bold"
-                        style={{
-                          backgroundColor: `#${l.color}15`,
-                          color: `#${l.color}`,
-                          border: `1px solid #${l.color}45`
-                        }}
-                      >
-                        {l.name}
-                      </span>
-                    ))}
-                  </div>
-                )}
-
-                <div className="relative flex items-center justify-center py-2 select-none">
-                  <div className="absolute inset-0 flex items-center">
-                    <div className="w-full border-t border-gray-850" />
-                  </div>
-                  <span className="relative bg-[#18181a] px-3.5 text-[9.5px] font-mono text-gray-500 uppercase tracking-widest font-semibold flex items-center gap-1">
-                    <History size={12} className="text-gray-500" />
-                    Review Timeline Conversation
-                  </span>
-                </div>
-
-                {commentsError && (
-                  <div className="mb-4 text-xs text-red-400 border border-red-900/60 rounded px-3 py-2">
-                    {commentsError}
-                  </div>
-                )}
-                {loadingComments ? (
-                  <div className="flex items-center justify-center py-8">
-                    <Loader2 className="animate-spin text-gray-500" size={20} />
-                  </div>
-                ) : comments.length === 0 ? (
-                  <div className="text-center py-8 border border-dashed border-gray-800/60 rounded bg-[#1f1f21]/30 text-gray-500 text-xs select-none">
-                    No timeline discussions are posted yet.
-                  </div>
-                ) : (
-                  <div className="space-y-4">
-                    {comments.map((comment) => (
-                      <div
-                        key={comment.id}
-                        className="border border-gray-800/80 rounded bg-[#1e1e20] overflow-hidden"
-                      >
-                        <div className="bg-[#29292c] px-3.5 py-2 border-b border-gray-800 flex items-center justify-between text-xs select-none font-sans">
-                          <div className="flex items-center gap-2">
-                            <strong className="font-semibold text-white">@{comment.user.login}</strong>
-                            <span className="text-gray-500">replied</span>
-                          </div>
-                          <span className="text-[10px] text-gray-500 font-mono">
-                            {new Date(comment.created_at).toLocaleDateString(undefined, {
-                              month: "short",
-                              day: "numeric",
-                              hour: "2-digit",
-                              minute: "2-digit"
-                            })}
-                          </span>
-                        </div>
-                        <div className="p-3.5 text-xs text-gray-200 font-sans break-words bg-[#1f1f21]/60 markdown-body font-normal">
-                          <MarkdownViewer content={comment.body} />
-                        </div>
-                      </div>
-                    ))}
-                  </div>
-                )}
-
-                <div className="border border-gray-800 rounded-md bg-[#252526] p-4 space-y-3.5 shadow mt-6">
-                  <h3 className="text-xs font-mono font-bold text-white uppercase tracking-wider select-none">Add review comments</h3>
-                  {postCommentError && (
-                    <div className="text-xs text-red-400 border border-red-900/60 rounded px-3 py-2">
-                      {postCommentError}
-                    </div>
-                  )}
-                  <textarea
-                    rows={3}
-                    placeholder="Type commentary here (Markdown supported)..."
-                    className="w-full bg-[#1e1e1e] border border-gray-800 focus:border-[#007acc] rounded p-3 text-xs text-white outline-none placeholder-gray-600 leading-relaxed font-sans"
-                    value={newCommentBody}
-                    onChange={(e) => setNewCommentBody(e.target.value)}
-                    disabled={postingComment}
-                  />
-                  <div className="flex justify-end">
-                    <button
-                      onClick={handlePostComment}
-                      disabled={postingComment || !newCommentBody.trim()}
-                      className="px-4.5 py-2 bg-[#007acc] hover:bg-[#0062a3] disabled:bg-gray-800 disabled:text-gray-650 text-white font-semibold rounded cursor-pointer text-xs flex items-center gap-1.5 transition-colors"
-                    >
-                      {postingComment && <Loader2 size={13} className="animate-spin shrink-0" />}
-                      Post comment review
-                    </button>
-                  </div>
-                </div>
-              </div>
-            ) : (
-
-              <div className="flex-1 flex min-h-0 min-w-0 overflow-hidden">
-
-                <div className="w-56 border-r border-[#2b2b2b] overflow-y-auto bg-[#1a1a1c] p-2 flex flex-col gap-1 shrink-0 select-none scrollbar-thin">
-                  <div className="text-[9.5px] font-bold font-mono tracking-wider text-gray-500 uppercase px-2 py-1 flex items-center gap-1 leading-none pb-1.5">
-                    <Compass size={11} className="text-gray-500" />
-                    <span>Differential Trees</span>
-                  </div>
-                  {fileDiffs.length === 0 ? (
-                    <div className="text-gray-500 italic p-2 text-center text-[10.5px]">No file alterations registered.</div>
-                  ) : (
-                    fileDiffs.map((df) => {
-                      const isSelected = selectedDiffFile?.file === df.file;
-                      return (
-                        <button
-                          key={df.file}
-                          onClick={() => setSelectedDiffFile(df)}
-                          className={`w-full text-left px-2 py-1.5 rounded text-[11px] font-mono leading-relaxed cursor-pointer transition-colors flex items-start justify-between gap-2 ${
-                            isSelected
-                              ? "bg-[#37373d] text-white border-l-2 border-[#007acc]"
-                              : "text-gray-400 hover:text-gray-200 hover:bg-[#28282b]"
-                          }`}
-                          title={df.file}
-                        >
-                          <span className="break-all">{df.file.split("/").pop()}</span>
-                          <span className="text-[9.5px] font-mono font-bold text-emerald-500 ml-1 shrink-0">
-                            +{df.additions}
-                          </span>
-                        </button>
-                      );
-                    })
-                  )}
-                </div>
-
-                <div className="flex-1 flex flex-col min-w-0 bg-[#161616] overflow-hidden">
-                  {selectedDiffFile ? (
-                    <div className="flex-1 flex flex-col min-h-0">
-                      <div className="px-4 py-2 bg-[#252526] border-b border-gray-900 flex items-center justify-between select-none text-xs shrink-0">
-                        <div className="flex items-center gap-1.5 font-mono text-gray-300">
-                          <FileCode size={13} className="text-[#007acc]" />
-                          <span className="font-semibold break-all">{selectedDiffFile.file}</span>
-                        </div>
-                        <div className="text-[10px] font-mono text-gray-500 shrink-0 select-none">
-                          <span className="text-emerald-400">+{selectedDiffFile.additions} additions</span>
-                          <span className="mx-1.5">•</span>
-                          <span className="text-red-400">-{selectedDiffFile.deletions} deletions</span>
-                        </div>
-                      </div>
-
-                      <div className="flex-1 overflow-auto p-0 font-mono text-xs select-text leading-relaxed bg-[#111111] scrollbar-thin">
-                        {selectedDiffFile.code ? (
-                          <div className="py-2 min-w-max">
-                            {selectedDiffFile.code.split("\n").map((line, idx) => renderDiffLineElement(line, idx))}
-                          </div>
-                        ) : (
-                          <div className="text-gray-600 italic text-center p-8">No code differences to exhibit.</div>
-                        )}
-                      </div>
-                    </div>
-                  ) : (
-                    <div className="flex-1 flex flex-col items-center justify-center p-8 text-gray-500 select-none">
-                      <FileCode size={30} className="text-gray-600 mb-2" />
-                      <div>Select a differential file from tree explorer list.</div>
-                    </div>
-                  )}
-                </div>
-              </div>
-            )}
+              )}
             </div>
           </Panel>
 
-          <PanelResizeHandle
-            className="w-[4px] bg-[#1a1a1c]/80 hover:bg-[#007acc] active:bg-[#007acc] transition-colors cursor-col-resize select-none shrink-0"
-          />
+          <PanelResizeHandle className="w-[4px] bg-[#1a1a1c]/80 hover:bg-[#007acc] active:bg-[#007acc] transition-colors cursor-col-resize select-none shrink-0" />
 
-          <Panel defaultSize="25%" minSize="15%" maxSize="80%" className="flex flex-col min-h-0 min-w-0 overflow-hidden">
+          <Panel
+            defaultSize="25%"
+            minSize="15%"
+            maxSize="80%"
+            className="flex flex-col min-h-0 min-w-0 overflow-hidden"
+          >
             <div
               className="flex-1 bg-[#252526] border-l border-[#3e3e3e] flex flex-col justify-between select-none overflow-y-auto custom-scrollbar p-5 space-y-5 min-w-0"
               data-testid="pr-detail-sidebar"
             >
-              
               <div className="space-y-4">
                 <div className="space-y-2 pb-3.5 border-b border-[#3e3e3e]">
                   <span className="text-[10px] font-mono font-bold tracking-wider text-gray-500 uppercase flex items-center gap-1.5">
@@ -584,7 +636,9 @@ export default function PRDetailView({
                   <div className="bg-[#1b1b1c] p-2.5 rounded border border-gray-800/60 text-[10.5px] font-mono space-y-2">
                     {qcHealth ? (
                       <>
-                        <div className={`inline-flex px-2 py-0.5 rounded border font-bold ${qcClassName(qcHealth.global_status)}`}>
+                        <div
+                          className={`inline-flex px-2 py-0.5 rounded border font-bold ${qcClassName(qcHealth.global_status)}`}
+                        >
                           {qcHealth.global_status}
                         </div>
                         <div className="text-gray-500 break-words">{qcHealth.source_detail}</div>
@@ -616,16 +670,22 @@ export default function PRDetailView({
                       <Workflow size={12} className="text-[#007acc]" />
                       <span>CI Check suites ({ciStatus.runs.length})</span>
                     </span>
-                    <span className={`text-[10px] font-bold font-mono px-1.5 py-0.5 rounded uppercase ${
-                      ciStatus.state === "success" ? "text-emerald-400 bg-emerald-950/20" : "text-amber-400 bg-amber-950/20"
-                    }`}>
+                    <span
+                      className={`text-[10px] font-bold font-mono px-1.5 py-0.5 rounded uppercase ${
+                        ciStatus.state === "success"
+                          ? "text-emerald-400 bg-emerald-950/20"
+                          : "text-amber-400 bg-amber-950/20"
+                      }`}
+                    >
                       {ciStatus.state}
                     </span>
                   </div>
 
                   <div className="space-y-1.5">
                     {ciStatus.runs.length === 0 ? (
-                      <span className="text-xs text-gray-500 font-mono italic">No actions logs registered.</span>
+                      <span className="text-xs text-gray-500 font-mono italic">
+                        No actions logs registered.
+                      </span>
                     ) : (
                       ciStatus.runs.map((run, index) => {
                         const isExpanded = expandedCIRunIndex === index;
@@ -642,11 +702,16 @@ export default function PRDetailView({
                             >
                               <div className="flex items-center gap-2 min-w-0 pr-2">
                                 {isSuccess ? (
-                                  <CheckCircle size={12} className="text-emerald-500 shrink-0 font-bold" />
+                                  <CheckCircle
+                                    size={12}
+                                    className="text-emerald-500 shrink-0 font-bold"
+                                  />
                                 ) : (
                                   <XCircle size={12} className="text-red-400 shrink-0" />
                                 )}
-                                <span className="break-words text-gray-300 font-medium font-mono text-[11px]">{run.name}</span>
+                                <span className="break-words text-gray-300 font-medium font-mono text-[11px]">
+                                  {run.name}
+                                </span>
                               </div>
                               <span className="text-[9.5px] font-mono text-gray-500 shrink-0">
                                 {isExpanded ? "Hide" : "Tail"}
@@ -678,11 +743,17 @@ export default function PRDetailView({
                   <div className="bg-[#1b1b1c] p-2.5 rounded border border-[#3e3e3e]/40 text-[10.5px] font-mono text-gray-400">
                     <div className="space-y-2">
                       <div className="flex items-center gap-2">
-                        <span className={`w-2 h-2 rounded-full ${unresolvedReviewThreadCount > 0 ? "bg-amber-500" : "bg-emerald-500"}`} />
-                        <span>{unresolvedReviewThreadCount} outstanding discussion threads remaining</span>
+                        <span
+                          className={`w-2 h-2 rounded-full ${unresolvedReviewThreadCount > 0 ? "bg-amber-500" : "bg-emerald-500"}`}
+                        />
+                        <span>
+                          {unresolvedReviewThreadCount} outstanding discussion threads remaining
+                        </span>
                       </div>
 
-                      {reviewThreadsError && <div className="text-red-400">{reviewThreadsError}</div>}
+                      {reviewThreadsError !== null && (
+                        <div className="text-red-400">{reviewThreadsError}</div>
+                      )}
 
                       {loadingReviewThreads ? (
                         <div className="flex items-center gap-2">
@@ -694,24 +765,31 @@ export default function PRDetailView({
                       ) : (
                         <div className="space-y-2 overflow-y-auto max-h-56 pr-1">
                           {reviewThreads.map((thread) => (
-                            <div key={thread.id} className="rounded border border-[#2f2f31] bg-[#18181b] p-2 space-y-1">
+                            <div
+                              key={thread.id}
+                              className="rounded border border-[#2f2f31] bg-[#18181b] p-2 space-y-1"
+                            >
                               <div className="flex items-start justify-between gap-2">
                                 <div className="min-w-0">
-                                  <div className="text-gray-300 font-medium truncate">{thread.path}</div>
+                                  <div className="text-gray-300 font-medium truncate">
+                                    {thread.path}
+                                  </div>
                                   <div className="text-gray-500">
-                                    {thread.startLine ? (
-                                      thread.line !== null && thread.startLine === thread.line
+                                    {thread.startLine !== null
+                                      ? thread.line !== null && thread.startLine === thread.line
                                         ? `Line ${thread.line}`
                                         : `Lines ${thread.startLine}-${thread.line ?? ""}`
-                                    ) : thread.line !== null
-                                      ? `Line ${thread.line}`
-                                      : "File-level thread"}
+                                      : thread.line !== null
+                                        ? `Line ${thread.line}`
+                                        : "File-level thread"}
                                     {thread.isOutdated ? " · outdated" : ""}
                                   </div>
                                 </div>
                                 <button
                                   type="button"
-                                  onClick={() => handleResolveThread(thread.id)}
+                                  onClick={() => {
+                                    void handleResolveThread(thread.id);
+                                  }}
                                   disabled={resolvingThreadId === thread.id}
                                   className="px-2 py-1 rounded bg-[#007acc]/90 hover:bg-[#1a82d7] disabled:bg-gray-800 disabled:text-gray-600 text-white text-[10px] font-semibold transition-colors shrink-0"
                                 >
@@ -727,11 +805,15 @@ export default function PRDetailView({
                               </div>
                               {thread.latestComment ? (
                                 <div className="text-xs text-gray-300 break-words">
-                                  <span className="text-gray-500">@{thread.latestComment.user.login}:</span>
+                                  <span className="text-gray-500">
+                                    @{thread.latestComment.user.login}:
+                                  </span>
                                   <span className="ml-1">{thread.latestComment.body}</span>
                                 </div>
                               ) : (
-                                <div className="text-gray-500 italic">No comment preview loaded.</div>
+                                <div className="text-gray-500 italic">
+                                  No comment preview loaded.
+                                </div>
                               )}
                             </div>
                           ))}

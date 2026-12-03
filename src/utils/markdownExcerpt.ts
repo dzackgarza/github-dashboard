@@ -1,6 +1,6 @@
-import { unified } from "unified";
-import remarkParse from "remark-parse";
 import { toString } from "mdast-util-to-string";
+import remarkParse from "remark-parse";
+import { unified } from "unified";
 
 const DEFAULT_EXCERPT_LENGTH = 120;
 
@@ -18,8 +18,11 @@ function truncate(text: string, maxLength: number): string {
   return `${raw}…`;
 }
 
-export function toMarkdownExcerpt(markdown: string | null | undefined, maxLength = DEFAULT_EXCERPT_LENGTH): string {
-  if (!markdown) {
+export function toMarkdownExcerpt(
+  markdown: string | null | undefined,
+  maxLength = DEFAULT_EXCERPT_LENGTH,
+): string {
+  if (markdown === null || markdown === undefined || markdown.length === 0) {
     return "";
   }
   return truncate(toText(markdown), maxLength);

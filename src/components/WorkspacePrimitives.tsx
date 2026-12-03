@@ -1,15 +1,6 @@
+import { ArrowRight, ExternalLink, FolderGit2, Layers, Plus, Tags, Trash2, X } from "lucide-react";
 import React, { useMemo, useState } from "react";
-import {
-  ArrowRight,
-  ExternalLink,
-  FolderGit2,
-  Layers,
-  Plus,
-  Tags,
-  Trash2,
-  X
-} from "lucide-react";
-import { Label, ProjectTag, Repo } from "../types";
+import type { Label, ProjectTag, Repo } from "../types";
 import { normalizeProjectTopicName } from "../utils/projectTopics";
 
 export interface BreadcrumbItem {
@@ -19,7 +10,10 @@ export interface BreadcrumbItem {
 
 export function WorkspaceBreadcrumbs({ items }: { items: BreadcrumbItem[] }) {
   return (
-    <nav data-testid="workspace-breadcrumbs" className="flex items-center gap-1 text-[11px] font-mono text-gray-400">
+    <nav
+      data-testid="workspace-breadcrumbs"
+      className="flex items-center gap-1 text-[11px] font-mono text-gray-400"
+    >
       {items.map((item, index) => (
         <React.Fragment key={`${item.label}-${index}`}>
           {item.onClick ? (
@@ -44,7 +38,7 @@ export function LabelFilterSelect({
   labels,
   value,
   onChange,
-  testId
+  testId,
 }: {
   labels: Label[];
   value: string;
@@ -53,7 +47,7 @@ export function LabelFilterSelect({
 }) {
   const orderedLabels = useMemo(
     () => [...labels].sort((left, right) => left.name.localeCompare(right.name)),
-    [labels]
+    [labels],
   );
 
   return (
@@ -76,7 +70,7 @@ export function LabelFilterSelect({
 export function ProjectPill({
   project,
   onOpenProject,
-  className = ""
+  className = "",
 }: {
   project: ProjectTag;
   onOpenProject: (projectId: string) => void;
@@ -90,7 +84,7 @@ export function ProjectPill({
       style={{
         backgroundColor: `${project.color}18`,
         borderColor: `${project.color}55`,
-        color: project.color
+        color: project.color,
       }}
     >
       <span className="h-1.5 w-1.5 rounded-full" style={{ backgroundColor: project.color }} />
@@ -110,7 +104,7 @@ export function RepoCard({
   onDragStart,
   onDragEnd,
   onTouchStart,
-  onTouchEnd
+  onTouchEnd,
 }: {
   repo: Repo;
   projects: ProjectTag[];
@@ -159,13 +153,16 @@ export function RepoCard({
             Issues: <strong className="text-gray-300">{repo.open_issues_count ?? 0}</strong>
           </span>
           <span className="col-span-2">
-            Last Updated: <strong className="text-gray-400">{formatRelativeTime(repo.latest_commit_at)}</strong>
+            Last Updated:{" "}
+            <strong className="text-gray-400">{formatRelativeTime(repo.latest_commit_at)}</strong>
           </span>
         </div>
 
         <div className="flex flex-wrap gap-1">
           {projects.length === 0 ? (
-            <span className="text-[9px] font-mono text-gray-600 italic select-none">No Projects mapped</span>
+            <span className="text-[9px] font-mono text-gray-600 italic select-none">
+              No Projects mapped
+            </span>
           ) : (
             projects.map((project) => (
               <ProjectPill key={project.id} project={project} onOpenProject={onOpenProject} />
@@ -210,7 +207,7 @@ export function ProjectCard({
   repoCount,
   issueCount,
   onOpenProject,
-  onManageProject
+  onManageProject,
 }: {
   project: ProjectTag;
   repoCount: number;
@@ -219,7 +216,10 @@ export function ProjectCard({
   onManageProject: (project: ProjectTag) => void;
 }) {
   return (
-    <div data-testid="project-card" className="bg-[#222224] border border-[#3e3e3e]/80 rounded p-4 flex flex-col gap-3 shadow">
+    <div
+      data-testid="project-card"
+      className="bg-[#222224] border border-[#3e3e3e]/80 rounded p-4 flex flex-col gap-3 shadow"
+    >
       <div className="flex items-start justify-between gap-3">
         <div className="min-w-0">
           <div className="flex items-center gap-2">
@@ -227,7 +227,9 @@ export function ProjectCard({
               className="w-2.5 h-2.5 rounded-full shrink-0 border border-black/20"
               style={{ backgroundColor: project.color }}
             />
-            <h4 className="font-bold text-xs text-white break-words font-mono leading-snug">{project.name}</h4>
+            <h4 className="font-bold text-xs text-white break-words font-mono leading-snug">
+              {project.name}
+            </h4>
           </div>
           <div className="mt-2 flex flex-wrap gap-3 text-[10px] text-gray-500 font-mono">
             <span>
@@ -260,9 +262,7 @@ export function ProjectCard({
   );
 }
 
-type AssignmentTarget =
-  | { type: "repo"; repo: Repo }
-  | { type: "project"; project: ProjectTag };
+type AssignmentTarget = { type: "repo"; repo: Repo } | { type: "project"; project: ProjectTag };
 
 export function ProjectAssignmentDialog({
   target,
@@ -273,7 +273,7 @@ export function ProjectAssignmentDialog({
   onAddProjectTag,
   onCreateProjectWithRepo,
   onRemoveRepoFromTag,
-  onDeleteProjectTag
+  onDeleteProjectTag,
 }: {
   target: AssignmentTarget | null;
   repos: Repo[];
@@ -306,28 +306,48 @@ export function ProjectAssignmentDialog({
     onClose();
   };
 
-  const assignedProjects = target.type === "repo"
-    ? projectTags.filter((project) => project.repos.includes(target.repo.full_name))
-    : [];
-  const unassignedProjects = target.type === "repo"
-    ? projectTags.filter((project) => !project.repos.includes(target.repo.full_name))
-    : [];
-  const projectRepos = target.type === "project"
-    ? repos.filter((repo) => target.project.repos.includes(repo.full_name))
-    : [];
+  const assignedProjects =
+    target.type === "repo"
+      ? projectTags.filter((project) => project.repos.includes(target.repo.full_name))
+      : [];
+  const unassignedProjects =
+    target.type === "repo"
+      ? projectTags.filter((project) => !project.repos.includes(target.repo.full_name))
+      : [];
+  const projectRepos =
+    target.type === "project"
+      ? repos.filter((repo) => target.project.repos.includes(repo.full_name))
+      : [];
 
   return (
-    <div className="fixed inset-0 z-[300] flex items-center justify-center bg-black/55 px-4" role="dialog" aria-modal="true">
-      <div data-testid="project-assignment-dialog" className="w-full max-w-lg rounded border border-[#3e3e3e] bg-[#252526] shadow-2xl text-[#cccccc]">
+    <div
+      className="fixed inset-0 z-[300] flex items-center justify-center bg-black/55 px-4"
+      role="dialog"
+      aria-modal="true"
+    >
+      <div
+        data-testid="project-assignment-dialog"
+        className="w-full max-w-lg rounded border border-[#3e3e3e] bg-[#252526] shadow-2xl text-[#cccccc]"
+      >
         <div className="flex items-start justify-between gap-4 border-b border-[#3e3e3e] px-4 py-3">
           <div className="min-w-0">
             <div className="flex items-center gap-2 text-xs font-mono font-bold text-white">
-              {target.type === "repo" ? <FolderGit2 size={14} className="text-[#007acc]" /> : <Layers size={14} className="text-[#007acc]" />}
+              {target.type === "repo" ? (
+                <FolderGit2 size={14} className="text-[#007acc]" />
+              ) : (
+                <Layers size={14} className="text-[#007acc]" />
+              )}
               <span>{target.type === "repo" ? target.repo.full_name : target.project.name}</span>
             </div>
-            <p className="mt-1 text-[11px] text-gray-500 font-mono">GitHub topic-backed project assignment</p>
+            <p className="mt-1 text-[11px] text-gray-500 font-mono">
+              GitHub topic-backed project assignment
+            </p>
           </div>
-          <button type="button" onClick={onClose} className="rounded p-1 text-gray-400 hover:bg-[#333] hover:text-white">
+          <button
+            type="button"
+            onClick={onClose}
+            className="rounded p-1 text-gray-400 hover:bg-[#333] hover:text-white"
+          >
             <X size={14} />
           </button>
         </div>
@@ -336,7 +356,9 @@ export function ProjectAssignmentDialog({
           {target.type === "repo" ? (
             <>
               <section className="space-y-2">
-                <h3 className="text-[11px] font-mono font-bold uppercase tracking-wider text-gray-400">Assign existing project</h3>
+                <h3 className="text-[11px] font-mono font-bold uppercase tracking-wider text-gray-400">
+                  Assign existing project
+                </h3>
                 {unassignedProjects.length === 0 ? (
                   <p className="text-xs text-gray-500 font-mono">No unassigned projects.</p>
                 ) : (
@@ -359,12 +381,17 @@ export function ProjectAssignmentDialog({
               </section>
 
               <section className="space-y-2">
-                <h3 className="text-[11px] font-mono font-bold uppercase tracking-wider text-gray-400">Create and assign</h3>
+                <h3 className="text-[11px] font-mono font-bold uppercase tracking-wider text-gray-400">
+                  Create and assign
+                </h3>
                 <div className="flex gap-2">
                   <input
                     data-testid="project-assignment-create-input"
                     value={projectName}
-                    onChange={(event) => { setProjectName(event.target.value); setProjectError(null); }}
+                    onChange={(event) => {
+                      setProjectName(event.target.value);
+                      setProjectError(null);
+                    }}
                     onKeyDown={(event) => {
                       if (event.key === "Enter" && projectName.trim()) {
                         submitCreate(target.repo);
@@ -384,17 +411,28 @@ export function ProjectAssignmentDialog({
                     Create
                   </button>
                 </div>
-                {projectError && <p role="alert" className="text-red-400 text-xs">{projectError}</p>}
+                {projectError !== null && (
+                  <p role="alert" className="text-red-400 text-xs">
+                    {projectError}
+                  </p>
+                )}
               </section>
 
               <section className="space-y-2">
-                <h3 className="text-[11px] font-mono font-bold uppercase tracking-wider text-gray-400">Assigned projects</h3>
+                <h3 className="text-[11px] font-mono font-bold uppercase tracking-wider text-gray-400">
+                  Assigned projects
+                </h3>
                 {assignedProjects.length === 0 ? (
-                  <p className="text-xs text-gray-500 font-mono">This repository is not assigned to a project.</p>
+                  <p className="text-xs text-gray-500 font-mono">
+                    This repository is not assigned to a project.
+                  </p>
                 ) : (
                   <div className="space-y-2">
                     {assignedProjects.map((project) => (
-                      <div key={project.id} className="flex items-center justify-between gap-2 rounded border border-[#3e3e3e]/70 bg-[#1e1e1f] px-2 py-1.5">
+                      <div
+                        key={project.id}
+                        className="flex items-center justify-between gap-2 rounded border border-[#3e3e3e]/70 bg-[#1e1e1f] px-2 py-1.5"
+                      >
                         <ProjectPill project={project} onOpenProject={onOpenProject} />
                         <button
                           type="button"
@@ -415,14 +453,23 @@ export function ProjectAssignmentDialog({
           ) : (
             <>
               <section className="space-y-2">
-                <h3 className="text-[11px] font-mono font-bold uppercase tracking-wider text-gray-400">Project repositories</h3>
+                <h3 className="text-[11px] font-mono font-bold uppercase tracking-wider text-gray-400">
+                  Project repositories
+                </h3>
                 {projectRepos.length === 0 ? (
-                  <p className="text-xs text-gray-500 font-mono">No repositories carry this topic.</p>
+                  <p className="text-xs text-gray-500 font-mono">
+                    No repositories carry this topic.
+                  </p>
                 ) : (
                   <div className="max-h-56 space-y-2 overflow-y-auto pr-1">
                     {projectRepos.map((repo) => (
-                      <div key={repo.full_name} className="flex items-center justify-between gap-2 rounded border border-[#3e3e3e]/70 bg-[#1e1e1f] px-2 py-1.5">
-                        <span className="min-w-0 break-all text-[11px] font-mono text-gray-300">{repo.full_name}</span>
+                      <div
+                        key={repo.full_name}
+                        className="flex items-center justify-between gap-2 rounded border border-[#3e3e3e]/70 bg-[#1e1e1f] px-2 py-1.5"
+                      >
+                        <span className="min-w-0 break-all text-[11px] font-mono text-gray-300">
+                          {repo.full_name}
+                        </span>
                         <button
                           type="button"
                           onClick={() => {
@@ -468,7 +515,7 @@ export function ProjectAssignmentDialog({
 }
 
 function formatRelativeTime(isoString?: string | null) {
-  if (!isoString) {
+  if (isoString === null || isoString === undefined || isoString.length === 0) {
     return "No commits";
   }
   const diff = Date.now() - new Date(isoString).getTime();
@@ -477,8 +524,14 @@ function formatRelativeTime(isoString?: string | null) {
   const hrs = Math.floor(min / 60);
   const days = Math.floor(hrs / 24);
 
-  if (sec < 60) return "Just now";
-  if (min < 60) return `${min}m ago`;
-  if (hrs < 24) return `${hrs}h ${min % 60}m ago`;
+  if (sec < 60) {
+    return "Just now";
+  }
+  if (min < 60) {
+    return `${min}m ago`;
+  }
+  if (hrs < 24) {
+    return `${hrs}h ${min % 60}m ago`;
+  }
   return `${days} days ago`;
 }

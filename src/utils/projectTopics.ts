@@ -1,4 +1,4 @@
-import { ProjectTag, Repo } from "../types";
+import type { ProjectTag, Repo } from "../types";
 import { PROJECT_COLORS } from "./projectColors";
 
 export interface RepoTopicsSource {
@@ -22,9 +22,10 @@ export function normalizeProjectTopicName(name: string): string {
 
 export function assertValidProjectTopicName(value: string): asserts value is string {
   if (!PROJECT_TOPIC_PATTERN.test(value)) {
-    throw new Error(`Invalid GitHub topic "${value}". Topics must be lowercase alphanumeric slugs with hyphens and at most 50 characters.`);
+    throw new Error(
+      `Invalid GitHub topic "${value}". Topics must be lowercase alphanumeric slugs with hyphens and at most 50 characters.`,
+    );
   }
-
 }
 
 function colorIndexForTopic(topic: string): number {
@@ -47,9 +48,7 @@ export function deriveProjectTagsFromRepos(repos: RepoTopicsSource[]): ProjectTa
       const reposForTopic = repoNamesByTopic.get(topic) ?? [];
       reposForTopic.push(repo.full_name);
       repoNamesByTopic.set(topic, reposForTopic);
-
     });
-
   });
 
   return [...repoNamesByTopic.entries()]
@@ -58,7 +57,7 @@ export function deriveProjectTagsFromRepos(repos: RepoTopicsSource[]): ProjectTa
       id: topic,
       name: topic,
       color: topicColor(topic),
-      repos: repoNames.sort((left, right) => left.localeCompare(right))
+      repos: repoNames.sort((left, right) => left.localeCompare(right)),
     }));
 }
 

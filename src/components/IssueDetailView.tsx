@@ -1,37 +1,36 @@
-import React, { useState, useEffect, useCallback } from "react";
 import {
-  MessageSquare,
-  Sparkles,
   Calendar,
   ExternalLink,
-  User as UserIcon,
+  Loader2,
+  MessageSquare,
   Send,
+  Sparkles,
   Tag,
-  Loader2
+  User as UserIcon,
 } from "lucide-react";
-import { Issue, Comment } from "../types";
-import MarkdownViewer from "./MarkdownViewer";
+import React, { useCallback, useEffect, useState } from "react";
 import { useWorkspace } from "../context/WorkspaceContext";
+import type { Comment, Issue } from "../types";
+import MarkdownViewer from "./MarkdownViewer";
 import { WorkspaceBreadcrumbs } from "./WorkspacePrimitives";
 
 interface IssueDetailViewProps {
   owner: string;
   repoName: string;
   issue: Issue;
-  onRefreshItem: () => void;
+  onRefreshItem: () => Promise<void>;
 }
 
 export default function IssueDetailView({
   owner,
   repoName,
   issue,
-  onRefreshItem
+  onRefreshItem,
 }: IssueDetailViewProps) {
   const fullName = `${owner}/${repoName}`;
   const { openRepo, openProject, openRepositoryExplorer, projectTags } = useWorkspace();
   const repoProjects = projectTags.filter((project) => project.repos.includes(fullName));
 
-  // Local comments state
   const [comments, setComments] = useState<Comment[]>([]);
   const [loadingComments, setLoadingComments] = useState(false);
   const [commentsError, setCommentsError] = useState<string | null>(null);
@@ -43,7 +42,9 @@ export default function IssueDetailView({
     setLoadingComments(true);
     setCommentsError(null);
     try {
-      const res = await fetch(`/api/github/repos/${owner}/${repoName}/issues/${issue.number}/comments`);
+      const res = await fetch(
+        `/api/github/repos/${owner}/${repoName}/issues/${issue.number}/comments`,
+      );
       if (!res.ok) {
         throw new Error(`Comments endpoint failed with ${res.status}`);
       }
@@ -53,37 +54,44 @@ export default function IssueDetailView({
       }
       setComments(data);
     } catch (err) {
-      setCommentsError(`Failed to load comments: ${err instanceof Error ? err.message : String(err)}`);
+      setCommentsError(
+        `Failed to load comments: ${err instanceof Error ? err.message : String(err)}`,
+      );
     } finally {
       setLoadingComments(false);
     }
   }, [owner, repoName, issue.number]);
 
-  // Sync state if issue receives updates
   useEffect(() => {
     void fetchComments();
   }, [fetchComments]);
 
   const handlePostComment = async () => {
-    if (!newCommentBody.trim()) return;
+    if (!newCommentBody.trim()) {
+      return;
+    }
     setPostingComment(true);
     setPostCommentError(null);
     try {
-      const res = await fetch(`/api/github/repos/${owner}/${repoName}/issues/${issue.number}/comments`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ body: newCommentBody })
-      });
+      const res = await fetch(
+        `/api/github/repos/${owner}/${repoName}/issues/${issue.number}/comments`,
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ body: newCommentBody }),
+        },
+      );
       if (!res.ok) {
         throw new Error(`Comment post failed with ${res.status}`);
       }
       const posted = await res.json();
       setComments((prev) => [...prev, posted]);
       setNewCommentBody("");
-      // Notify sidebar/upper layers of actions
-      onRefreshItem();
+      await onRefreshItem();
     } catch (err) {
-      setPostCommentError(`Failed to post comment: ${err instanceof Error ? err.message : String(err)}`);
+      setPostCommentError(
+        `Failed to post comment: ${err instanceof Error ? err.message : String(err)}`,
+      );
     } finally {
       setPostingComment(false);
     }
@@ -91,9 +99,7 @@ export default function IssueDetailView({
 
   return (
     <div className="flex-1 flex overflow-hidden bg-[#1e1e1e] text-[#cccccc] font-sans h-full select-text">
-      {/* Left panel: Conversation */}
       <div className="flex-1 flex flex-col min-w-0 h-full border-r border-[#3e3e3e]">
-        {/* Header summary banner */}
         <div className="p-4 border-b border-[#3e3e3e] shrink-0 bg-[#252526]">
           <div className="flex items-start justify-between gap-4">
             <div className="min-w-0">
@@ -102,7 +108,7 @@ export default function IssueDetailView({
                   items={[
                     { label: "Repositories", onClick: openRepositoryExplorer },
                     { label: fullName, onClick: () => openRepo(fullName) },
-                    { label: `Issue #${issue.number}` }
+                    { label: `Issue #${issue.number}` },
                   ]}
                 />
               </div>
@@ -111,7 +117,6 @@ export default function IssueDetailView({
               </h2>
             </div>
 
-            {/* External GitHub link */}
             <a
               href={issue.html_url}
               target="_blank"
@@ -134,7 +139,7 @@ export default function IssueDetailView({
               {new Date(issue.created_at).toLocaleDateString(undefined, {
                 year: "numeric",
                 month: "short",
-                day: "numeric"
+                day: "numeric",
               })}
             </span>
 
@@ -160,9 +165,7 @@ export default function IssueDetailView({
           </div>
         </div>
 
-        {/* Dynamic scroll area */}
         <div className="flex-1 overflow-y-auto p-4 space-y-4 custom-scrollbar min-h-0 bg-[#1b1b1b]">
-          {/* Issue Original Post Description */}
           <div className="border border-[#3e3e3e] rounded bg-[#232325] overflow-hidden shadow-sm">
             <div className="bg-[#2d2d30] px-4 py-2 border-b border-[#3e3e3e] flex items-center justify-between text-xs select-none">
               <div className="flex items-center gap-2">
@@ -180,10 +183,11 @@ export default function IssueDetailView({
             </div>
           </div>
 
-          {/* Labels array indicators */}
-          {issue.labels && issue.labels.length > 0 && (
+          {issue.labels.length > 0 && (
             <div className="flex flex-wrap items-center gap-1.5 py-1 px-1 border-b border-gray-800/30 pb-3">
-              <span className="text-[10px] font-mono text-gray-500 font-semibold uppercase pr-1.5 select-none">Repo Labels:</span>
+              <span className="text-[10px] font-mono text-gray-500 font-semibold uppercase pr-1.5 select-none">
+                Repo Labels:
+              </span>
               {issue.labels.map((l) => (
                 <span
                   key={l.name}
@@ -191,7 +195,7 @@ export default function IssueDetailView({
                   style={{
                     backgroundColor: `#${l.color}1e`,
                     color: `#${l.color}`,
-                    border: `1px solid #${l.color}55`
+                    border: `1px solid #${l.color}55`,
                   }}
                   title={l.name}
                 >
@@ -201,7 +205,6 @@ export default function IssueDetailView({
             </div>
           )}
 
-          {/* Timeline Comment Separator */}
           <div className="relative flex items-center justify-center py-2 select-none">
             <div className="absolute inset-0 flex items-center">
               <div className="w-full border-t border-gray-800/80" />
@@ -211,8 +214,7 @@ export default function IssueDetailView({
             </span>
           </div>
 
-          {/* Timeline Comments Stream */}
-          {commentsError && (
+          {commentsError !== null && (
             <div className="mb-4 text-xs text-red-400 border border-red-900/60 rounded px-3 py-2">
               {commentsError}
             </div>
@@ -220,13 +222,17 @@ export default function IssueDetailView({
           {loadingComments ? (
             <div className="flex flex-col items-center justify-center py-10 gap-2.5">
               <Loader2 className="animate-spin text-[#007acc]" size={24} />
-              <div className="text-xs text-gray-500 font-mono">Synchronizing telemetry discussion threads...</div>
+              <div className="text-xs text-gray-500 font-mono">
+                Synchronizing telemetry discussion threads...
+              </div>
             </div>
           ) : comments.length === 0 ? (
             <div className="text-center py-10 border border-dashed border-gray-800/60 rounded-md text-gray-500 select-none">
               <MessageSquare size={26} className="mx-auto text-gray-600 mb-2" />
               <div className="text-xs">No comments recorded on this issue yet.</div>
-              <div className="text-[11px] text-gray-600 mt-1">Be the first to leave a feedback below!</div>
+              <div className="text-[11px] text-gray-600 mt-1">
+                Be the first to leave a feedback below!
+              </div>
             </div>
           ) : (
             <div className="space-y-4">
@@ -245,7 +251,7 @@ export default function IssueDetailView({
                         month: "short",
                         day: "numeric",
                         hour: "2-digit",
-                        minute: "2-digit"
+                        minute: "2-digit",
                       })}
                     </span>
                   </div>
@@ -257,10 +263,11 @@ export default function IssueDetailView({
             </div>
           )}
 
-          {/* New comment textbox */}
           <div className="border border-[#3e3e3e] rounded bg-[#252526] p-4 space-y-3 shadow-md mt-6">
-            <h3 className="text-xs font-mono font-semibold text-white uppercase tracking-wider select-none">Add Feedback Conversation</h3>
-            {postCommentError && (
+            <h3 className="text-xs font-mono font-semibold text-white uppercase tracking-wider select-none">
+              Add Feedback Conversation
+            </h3>
+            {postCommentError !== null && (
               <div className="text-xs text-red-400 border border-red-900/60 rounded px-3 py-2">
                 {postCommentError}
               </div>
@@ -279,7 +286,9 @@ export default function IssueDetailView({
                 Standard API comment posting
               </span>
               <button
-                onClick={handlePostComment}
+                onClick={() => {
+                  void handlePostComment();
+                }}
                 disabled={postingComment || !newCommentBody.trim()}
                 className="px-4 py-2 bg-[#007acc] hover:bg-[#0062a3] disabled:bg-gray-800 disabled:text-gray-600 text-white font-semibold rounded transition-colors flex items-center gap-1.5 cursor-pointer text-xs font-sans shadow"
               >
@@ -295,10 +304,8 @@ export default function IssueDetailView({
         </div>
       </div>
 
-      {/* Right side Inspector panel */}
       <div className="w-[280px] h-full bg-[#252526] p-4 flex flex-col justify-between shrink-0 select-none border-l border-[#3e3e3e]">
         <div className="space-y-5">
-          {/* Section: GitHub Labels */}
           <div className="space-y-2.5 pb-4 border-b border-[#3e3e3e]">
             <div className="text-[10px] font-semibold font-mono tracking-wider text-gray-500 uppercase flex items-center gap-1.5">
               <Tag size={12} />
@@ -307,7 +314,9 @@ export default function IssueDetailView({
 
             <div className="flex flex-wrap gap-1 px-1">
               {issue.labels.length === 0 ? (
-                <div className="text-[11px] text-gray-500 italic p-1">No GitHub labels on this issue.</div>
+                <div className="text-[11px] text-gray-500 italic p-1">
+                  No GitHub labels on this issue.
+                </div>
               ) : (
                 issue.labels.map((label) => (
                   <span
@@ -316,7 +325,7 @@ export default function IssueDetailView({
                     style={{
                       backgroundColor: `#${label.color}1e`,
                       border: `1px solid #${label.color}55`,
-                      color: `#${label.color}`
+                      color: `#${label.color}`,
                     }}
                   >
                     {label.name}
@@ -326,7 +335,6 @@ export default function IssueDetailView({
             </div>
           </div>
 
-          {/* Section: Repository details */}
           <div className="space-y-3.5 pb-4 text-[11px] leading-relaxed select-text">
             <div className="text-[10px] font-semibold font-mono tracking-wider text-gray-500 uppercase leading-none pb-0.5">
               Repository

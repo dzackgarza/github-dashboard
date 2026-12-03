@@ -8,7 +8,10 @@ describe("toMarkdownExcerpt", () => {
   });
 
   it("preserves emphasis and links as readable text", () => {
-    const result = toMarkdownExcerpt("Use **bold** and _italic_ with [GitHub](https://github.com)", 120);
+    const result = toMarkdownExcerpt(
+      "Use **bold** and _italic_ with [GitHub](https://github.com)",
+      120,
+    );
     expect(result).toContain("Use bold and italic with GitHub");
   });
 
@@ -24,7 +27,10 @@ describe("toMarkdownExcerpt", () => {
   });
 
   it("truncates long excerpts with an ellipsis", () => {
-    const result = toMarkdownExcerpt("one two three four five six seven eight nine ten eleven twelve thirteen", 20);
+    const result = toMarkdownExcerpt(
+      "one two three four five six seven eight nine ten eleven twelve thirteen",
+      20,
+    );
     expect(result).toContain("…");
     expect(result.length).toBeLessThanOrEqual(21);
   });

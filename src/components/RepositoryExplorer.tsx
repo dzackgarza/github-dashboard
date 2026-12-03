@@ -1,34 +1,42 @@
-import React, { useState, useEffect, useLayoutEffect, useMemo, useRef } from "react";
 import {
-  Search,
-  FolderGit2,
-  GitPullRequest,
   AlertCircle,
-  Clock,
-  CircleDot,
-  RefreshCw,
-  GitBranch,
-  X,
-  Layers,
-  Inbox,
-  ShieldCheck,
-  HardDrive,
-  GitCommit,
-  Link2,
   AlertTriangle,
-  ExternalLink
+  CircleDot,
+  Clock,
+  ExternalLink,
+  FolderGit2,
+  GitBranch,
+  GitCommit,
+  GitPullRequest,
+  HardDrive,
+  Inbox,
+  Layers,
+  Link2,
+  RefreshCw,
+  Search,
+  ShieldCheck,
+  X,
 } from "lucide-react";
-import { ActiveWorkProjection, Repo, Issue, PullRequest, ProjectTag, ResumePacket, Label } from "../types";
+import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useWorkspace } from "../context/WorkspaceContext";
-import { toMarkdownExcerpt } from "../utils/markdownExcerpt";
+import type {
+  ActiveWorkProjection,
+  Issue,
+  Label,
+  ProjectTag,
+  PullRequest,
+  Repo,
+  ResumePacket,
+} from "../types";
 import { invariant } from "../utils/invariant";
+import { toMarkdownExcerpt } from "../utils/markdownExcerpt";
 import {
   LabelFilterSelect,
   ProjectAssignmentDialog,
   ProjectCard,
   ProjectPill,
   RepoCard,
-  WorkspaceBreadcrumbs
+  WorkspaceBreadcrumbs,
 } from "./WorkspacePrimitives";
 
 export interface RepositoryExplorerPanelParams {
@@ -43,8 +51,18 @@ interface RepositoryExplorerProps {
 
 export default function RepositoryExplorer({ panelParams }: RepositoryExplorerProps) {
   type BranchSummary = { name: string; commit: { sha: string; date: string } };
-  type RepoIssueRow = Issue & { repoFullName: string; repoName: string; owner: string; name: string };
-  type RepoPrRow = PullRequest & { repoFullName: string; repoName: string; owner: string; name: string };
+  type RepoIssueRow = Issue & {
+    repoFullName: string;
+    repoName: string;
+    owner: string;
+    name: string;
+  };
+  type RepoPrRow = PullRequest & {
+    repoFullName: string;
+    repoName: string;
+    owner: string;
+    name: string;
+  };
 
   const {
     repos,
@@ -62,31 +80,37 @@ export default function RepositoryExplorer({ panelParams }: RepositoryExplorerPr
     openRepositoryExplorer,
     openProjectsDashboard,
     selectedProjectFilter,
-    setSelectedProjectFilter
+    setSelectedProjectFilter,
   } = useWorkspace();
 
   const panelMode = panelParams?.explorerMode ?? "repositories";
-  const selectedRepoFullName = panelMode === "repo" ? panelParams?.repoFullName : activeRepoFullName;
-  const selectedProjectId = panelMode === "project" ? panelParams?.projectId : activeProjectDashboardId;
+  const selectedRepoFullName =
+    panelMode === "repo" ? panelParams?.repoFullName : activeRepoFullName;
+  const selectedProjectId =
+    panelMode === "project" ? panelParams?.projectId : activeProjectDashboardId;
   const showProjectsOverview = panelMode === "projects";
-  const selectedRepo = selectedRepoFullName ? repos.find((repo) => repo.full_name === selectedRepoFullName) : null;
+  const selectedRepo = selectedRepoFullName
+    ? repos.find((repo) => repo.full_name === selectedRepoFullName)
+    : null;
   if (selectedRepoFullName) {
     invariant(selectedRepo, `Repository ${selectedRepoFullName} was not found.`);
   }
   const activeProjectDashboard = useMemo(
-    () => selectedProjectId
-      ? projectTags.find((project) => project.id === selectedProjectId) ?? null
-      : null,
-    [selectedProjectId, projectTags]
+    () =>
+      selectedProjectId
+        ? (projectTags.find((project) => project.id === selectedProjectId) ?? null)
+        : null,
+    [selectedProjectId, projectTags],
   );
   if (selectedProjectId) {
     invariant(activeProjectDashboard, `Project ${selectedProjectId} was not found.`);
   }
   const activeProjectRepos = useMemo(
-    () => activeProjectDashboard
-      ? repos.filter((repo) => activeProjectDashboard.repos.includes(repo.full_name))
-      : [],
-    [activeProjectDashboard, repos]
+    () =>
+      activeProjectDashboard
+        ? repos.filter((repo) => activeProjectDashboard.repos.includes(repo.full_name))
+        : [],
+    [activeProjectDashboard, repos],
   );
 
   const [searchQuery, setSearchQuery] = useState("");
@@ -109,7 +133,9 @@ export default function RepositoryExplorer({ panelParams }: RepositoryExplorerPr
   const [contextRepo, setContextRepo] = useState<Repo | null>(null);
   const [contextPos, setContextPos] = useState<{ x: number; y: number } | null>(null);
   const contextPopupRef = useRef<HTMLDivElement | null>(null);
-  const [contextPopupPos, setContextPopupPos] = useState<{ left: number; top: number } | null>(null);
+  const [contextPopupPos, setContextPopupPos] = useState<{ left: number; top: number } | null>(
+    null,
+  );
 
   useEffect(() => {
     const closeMenu = () => {
@@ -117,7 +143,9 @@ export default function RepositoryExplorer({ panelParams }: RepositoryExplorerPr
       setContextPos(null);
     };
     const closeOnEscape = (event: KeyboardEvent) => {
-      if (event.key === "Escape") closeMenu();
+      if (event.key === "Escape") {
+        closeMenu();
+      }
     };
     window.addEventListener("click", closeMenu);
     window.addEventListener("keydown", closeOnEscape);
@@ -127,7 +155,6 @@ export default function RepositoryExplorer({ panelParams }: RepositoryExplorerPr
     };
   }, []);
 
-  // Clamp the right-click card popup into the viewport after it renders at the cursor.
   useLayoutEffect(() => {
     if (!contextRepo || !contextPos) {
       setContextPopupPos(null);
@@ -138,8 +165,14 @@ export default function RepositoryExplorer({ panelParams }: RepositoryExplorerPr
       return;
     }
     const margin = 8;
-    const left = Math.max(margin, Math.min(contextPos.x, window.innerWidth - node.offsetWidth - margin));
-    const top = Math.max(margin, Math.min(contextPos.y, window.innerHeight - node.offsetHeight - margin));
+    const left = Math.max(
+      margin,
+      Math.min(contextPos.x, window.innerWidth - node.offsetWidth - margin),
+    );
+    const top = Math.max(
+      margin,
+      Math.min(contextPos.y, window.innerHeight - node.offsetHeight - margin),
+    );
     setContextPopupPos({ left, top });
   }, [contextRepo, contextPos]);
 
@@ -162,9 +195,18 @@ export default function RepositoryExplorer({ panelParams }: RepositoryExplorerPr
 
     void (async () => {
       const [issues, prs, nextBranches] = await Promise.all([
-        loadArray<Issue>(`/api/github/repos/${selectedRepo.owner.login}/${selectedRepo.name}/issues`, "Repository issues must be an array."),
-        loadArray<PullRequest>(`/api/github/repos/${selectedRepo.owner.login}/${selectedRepo.name}/prs`, "Repository PRs must be an array."),
-        loadArray<BranchSummary>(`/api/github/repos/${selectedRepo.owner.login}/${selectedRepo.name}/branches`, "Repository branches must be an array.")
+        loadArray<Issue>(
+          `/api/github/repos/${selectedRepo.owner.login}/${selectedRepo.name}/issues`,
+          "Repository issues must be an array.",
+        ),
+        loadArray<PullRequest>(
+          `/api/github/repos/${selectedRepo.owner.login}/${selectedRepo.name}/prs`,
+          "Repository PRs must be an array.",
+        ),
+        loadArray<BranchSummary>(
+          `/api/github/repos/${selectedRepo.owner.login}/${selectedRepo.name}/branches`,
+          "Repository branches must be an array.",
+        ),
       ]);
       if (!cancelled) {
         setDashIssues(issues);
@@ -176,7 +218,9 @@ export default function RepositoryExplorer({ panelParams }: RepositoryExplorerPr
 
     void (async () => {
       try {
-        const response = await fetch(`/api/github/repos/${selectedRepo.owner.login}/${selectedRepo.name}/active-work`);
+        const response = await fetch(
+          `/api/github/repos/${selectedRepo.owner.login}/${selectedRepo.name}/active-work`,
+        );
         const payload = await response.json();
         if (!response.ok) {
           throw new Error(payload.error || "Active-work projection failed.");
@@ -188,7 +232,9 @@ export default function RepositoryExplorer({ panelParams }: RepositoryExplorerPr
       } catch (err) {
         if (!cancelled) {
           setActiveWork(null);
-          setActiveWorkError(err instanceof Error ? err.message : "Error loading active-work projection.");
+          setActiveWorkError(
+            err instanceof Error ? err.message : "Error loading active-work projection.",
+          );
         }
       }
     })();
@@ -210,26 +256,40 @@ export default function RepositoryExplorer({ panelParams }: RepositoryExplorerPr
     setProjectPrsLabel("all");
 
     void (async () => {
-      const issueBatches = await Promise.all(activeProjectRepos.map(async (repo) => {
-        const issues = await loadArray<Issue>(`/api/github/repos/${repo.owner.login}/${repo.name}/issues`, `Project issues for ${repo.full_name} must be an array.`);
-        return issues.map((issue): RepoIssueRow => ({
-          ...issue,
-          repoFullName: repo.full_name,
-          repoName: repo.name,
-          owner: repo.owner.login,
-          name: repo.name
-        }));
-      }));
-      const prBatches = await Promise.all(activeProjectRepos.map(async (repo) => {
-        const prs = await loadArray<PullRequest>(`/api/github/repos/${repo.owner.login}/${repo.name}/prs`, `Project PRs for ${repo.full_name} must be an array.`);
-        return prs.map((pr): RepoPrRow => ({
-          ...pr,
-          repoFullName: repo.full_name,
-          repoName: repo.name,
-          owner: repo.owner.login,
-          name: repo.name
-        }));
-      }));
+      const issueBatches = await Promise.all(
+        activeProjectRepos.map(async (repo) => {
+          const issues = await loadArray<Issue>(
+            `/api/github/repos/${repo.owner.login}/${repo.name}/issues`,
+            `Project issues for ${repo.full_name} must be an array.`,
+          );
+          return issues.map(
+            (issue): RepoIssueRow => ({
+              ...issue,
+              repoFullName: repo.full_name,
+              repoName: repo.name,
+              owner: repo.owner.login,
+              name: repo.name,
+            }),
+          );
+        }),
+      );
+      const prBatches = await Promise.all(
+        activeProjectRepos.map(async (repo) => {
+          const prs = await loadArray<PullRequest>(
+            `/api/github/repos/${repo.owner.login}/${repo.name}/prs`,
+            `Project PRs for ${repo.full_name} must be an array.`,
+          );
+          return prs.map(
+            (pr): RepoPrRow => ({
+              ...pr,
+              repoFullName: repo.full_name,
+              repoName: repo.name,
+              owner: repo.owner.login,
+              name: repo.name,
+            }),
+          );
+        }),
+      );
       if (!cancelled) {
         setProjectIssues(issueBatches.flat());
         setProjectPRs(prBatches.flat());
@@ -244,19 +304,29 @@ export default function RepositoryExplorer({ panelParams }: RepositoryExplorerPr
   const filteredRepos = useMemo(() => {
     const normalizedQuery = searchQuery.trim().toLowerCase();
     return repos.filter((repo) => {
-      const matchesQuery = normalizedQuery.length === 0 ||
+      const matchesQuery =
+        normalizedQuery.length === 0 ||
         repo.full_name.toLowerCase().includes(normalizedQuery) ||
         (repo.description || "").toLowerCase().includes(normalizedQuery);
-      const matchesProject = selectedProjectFilter === "all" ||
-        projectTags.find((project) => project.id === selectedProjectFilter)?.repos.includes(repo.full_name) === true;
+      const matchesProject =
+        selectedProjectFilter === "all" ||
+        projectTags
+          .find((project) => project.id === selectedProjectFilter)
+          ?.repos.includes(repo.full_name) === true;
       return matchesQuery && matchesProject;
     });
   }, [repos, searchQuery, selectedProjectFilter, projectTags]);
 
   const sortedRepos = useMemo(() => {
     return [...filteredRepos].sort((a, b) => {
-      const latestB = b.latest_commit_at === null ? Number.NEGATIVE_INFINITY : new Date(b.latest_commit_at).getTime();
-      const latestA = a.latest_commit_at === null ? Number.NEGATIVE_INFINITY : new Date(a.latest_commit_at).getTime();
+      const latestB =
+        b.latest_commit_at === null
+          ? Number.NEGATIVE_INFINITY
+          : new Date(b.latest_commit_at).getTime();
+      const latestA =
+        a.latest_commit_at === null
+          ? Number.NEGATIVE_INFINITY
+          : new Date(a.latest_commit_at).getTime();
       return latestB - latestA || a.full_name.localeCompare(b.full_name);
     });
   }, [filteredRepos]);
@@ -270,29 +340,58 @@ export default function RepositoryExplorer({ panelParams }: RepositoryExplorerPr
   const projectIssueLabels = collectLabels(projectIssues);
   const projectPrLabels = collectLabels(projectPRs);
 
-  const getMappedProjectsForRepo = (fullName: string) => projectTags.filter((project) => project.repos.includes(fullName));
+  const getMappedProjectsForRepo = (fullName: string) =>
+    projectTags.filter((project) => project.repos.includes(fullName));
   const openIssue = (repo: Repo, issue: Issue) => {
-    openTabs(`issue-${repo.full_name}-${issue.number}`, "issue", `Issue #${issue.number}`, repo.owner.login, repo.name, issue.number);
+    openTabs(
+      `issue-${repo.full_name}-${issue.number}`,
+      "issue",
+      `Issue #${issue.number}`,
+      repo.owner.login,
+      repo.name,
+      issue.number,
+    );
   };
   const openPR = (repo: Repo, pr: PullRequest) => {
-    openTabs(`pr-${repo.full_name}-${pr.number}`, "pr", `PR #${pr.number}`, repo.owner.login, repo.name, pr.number);
+    openTabs(
+      `pr-${repo.full_name}-${pr.number}`,
+      "pr",
+      `PR #${pr.number}`,
+      repo.owner.login,
+      repo.name,
+      pr.number,
+    );
   };
   const openProjectIssue = (issue: RepoIssueRow) => {
-    openTabs(`issue-${issue.repoFullName}-${issue.number}`, "issue", `Issue #${issue.number}`, issue.owner, issue.name, issue.number);
+    openTabs(
+      `issue-${issue.repoFullName}-${issue.number}`,
+      "issue",
+      `Issue #${issue.number}`,
+      issue.owner,
+      issue.name,
+      issue.number,
+    );
   };
   const openProjectPR = (pr: RepoPrRow) => {
-    openTabs(`pr-${pr.repoFullName}-${pr.number}`, "pr", `PR #${pr.number}`, pr.owner, pr.name, pr.number);
+    openTabs(
+      `pr-${pr.repoFullName}-${pr.number}`,
+      "pr",
+      `PR #${pr.number}`,
+      pr.owner,
+      pr.name,
+      pr.number,
+    );
   };
 
   const breadcrumbs = selectedRepo
     ? [
         { label: "Repositories", onClick: openRepositoryExplorer },
-        { label: selectedRepo.full_name }
+        { label: selectedRepo.full_name },
       ]
     : activeProjectDashboard
       ? [
           { label: "Projects", onClick: openProjectsDashboard },
-          { label: activeProjectDashboard.name }
+          { label: activeProjectDashboard.name },
         ]
       : showProjectsOverview
         ? [{ label: "Projects" }]
@@ -301,7 +400,7 @@ export default function RepositoryExplorer({ panelParams }: RepositoryExplorerPr
   const selectedCheckout = activeWork?.local.checkout ?? null;
   const selectedQC = activeWork?.qc ?? null;
 
-  const formatShortSha = (sha?: string | null) => sha ? sha.slice(0, 8) : "no-head";
+  const formatShortSha = (sha?: string | null) => (sha ? sha.slice(0, 8) : "no-head");
 
   const qcClassName = (status?: string) => {
     if (status === "current" || status === "intentional_exception") {
@@ -332,9 +431,19 @@ export default function RepositoryExplorer({ panelParams }: RepositoryExplorerPr
         <div className="flex flex-col gap-1 min-w-0">
           <WorkspaceBreadcrumbs items={breadcrumbs} />
           <div className="flex items-center gap-2">
-            {showProjectsOverview || activeProjectDashboard ? <Layers className="text-[#007acc]" size={16} /> : <FolderGit2 className="text-[#007acc]" size={16} />}
+            {showProjectsOverview || activeProjectDashboard ? (
+              <Layers className="text-[#007acc]" size={16} />
+            ) : (
+              <FolderGit2 className="text-[#007acc]" size={16} />
+            )}
             <h2 className="text-sm font-bold uppercase tracking-wider text-white font-mono">
-              {selectedRepo ? selectedRepo.name : activeProjectDashboard ? "Project Dashboard" : showProjectsOverview ? "Projects" : "Repositories"}
+              {selectedRepo
+                ? selectedRepo.name
+                : activeProjectDashboard
+                  ? "Project Dashboard"
+                  : showProjectsOverview
+                    ? "Projects"
+                    : "Repositories"}
             </h2>
           </div>
         </div>
@@ -349,8 +458,12 @@ export default function RepositoryExplorer({ panelParams }: RepositoryExplorerPr
                   <FolderGit2 size={22} className="text-[#007acc]" />
                 </div>
                 <div className="min-w-0">
-                  <h3 className="font-bold text-white text-sm tracking-tight leading-snug break-all">{selectedRepo.name}</h3>
-                  <p className="text-xs text-gray-500 font-mono break-all">{selectedRepo.full_name}</p>
+                  <h3 className="font-bold text-white text-sm tracking-tight leading-snug break-all">
+                    {selectedRepo.name}
+                  </h3>
+                  <p className="text-xs text-gray-500 font-mono break-all">
+                    {selectedRepo.full_name}
+                  </p>
                 </div>
               </div>
 
@@ -375,7 +488,9 @@ export default function RepositoryExplorer({ panelParams }: RepositoryExplorerPr
               </div>
 
               <div className="space-y-2">
-                <span className="text-[10px] font-mono uppercase tracking-wider text-gray-500 font-bold block">Local Resume</span>
+                <span className="text-[10px] font-mono uppercase tracking-wider text-gray-500 font-bold block">
+                  Local Resume
+                </span>
                 <div className="bg-[#1a1a1c] p-3 rounded border border-[#3e3e3e]/40 space-y-2 text-[11px] font-mono">
                   {activeWork?.local.configError ? (
                     <div className="flex items-start gap-2 text-amber-300">
@@ -385,29 +500,81 @@ export default function RepositoryExplorer({ panelParams }: RepositoryExplorerPr
                   ) : selectedCheckout ? (
                     <>
                       <div className="flex items-center justify-between gap-2">
-                        <span className="text-gray-500 flex items-center gap-1"><HardDrive size={11} /> Path:</span>
-                        <span className="text-gray-300 break-all text-right">{selectedCheckout.path}</span>
+                        <span className="text-gray-500 flex items-center gap-1">
+                          <HardDrive size={11} /> Path:
+                        </span>
+                        <span className="text-gray-300 break-all text-right">
+                          {selectedCheckout.path}
+                        </span>
                       </div>
                       <div className="flex items-center justify-between gap-2">
-                        <span className="text-gray-500 flex items-center gap-1"><GitBranch size={11} /> Branch:</span>
-                        <span className="text-gray-300 text-right">{selectedCheckout.branch || "detached"}</span>
+                        <span className="text-gray-500 flex items-center gap-1">
+                          <GitBranch size={11} /> Branch:
+                        </span>
+                        <span className="text-gray-300 text-right">
+                          {selectedCheckout.branch || "detached"}
+                        </span>
                       </div>
                       <div className="flex items-center justify-between gap-2">
-                        <span className="text-gray-500 flex items-center gap-1"><GitCommit size={11} /> Head:</span>
-                        <span className="text-amber-300 text-right">{formatShortSha(selectedCheckout.headSha)}</span>
+                        <span className="text-gray-500 flex items-center gap-1">
+                          <GitCommit size={11} /> Head:
+                        </span>
+                        <span className="text-amber-300 text-right">
+                          {formatShortSha(selectedCheckout.headSha)}
+                        </span>
                       </div>
                       <div className="flex flex-wrap gap-1 pt-1">
-                        {selectedCheckout.dirty && <span className="px-1.5 py-0.5 rounded border border-red-900 bg-red-950/30 text-red-300">dirty</span>}
-                        {selectedCheckout.untracked && <span className="px-1.5 py-0.5 rounded border border-amber-900 bg-amber-950/30 text-amber-300">untracked</span>}
-                        {selectedCheckout.ahead > 0 && <span className="px-1.5 py-0.5 rounded border border-blue-900 bg-blue-950/30 text-blue-300">ahead {selectedCheckout.ahead}</span>}
-                        {selectedCheckout.behind > 0 && <span className="px-1.5 py-0.5 rounded border border-purple-900 bg-purple-950/30 text-purple-300">behind {selectedCheckout.behind}</span>}
-                        {selectedCheckout.unpushedCommits.length > 0 && <span className="px-1.5 py-0.5 rounded border border-blue-900 bg-blue-950/30 text-blue-300">unpushed {selectedCheckout.unpushedCommits.length}</span>}
-                        {selectedCheckout.detached && <span className="px-1.5 py-0.5 rounded border border-red-900 bg-red-950/30 text-red-300">detached</span>}
-                        {selectedCheckout.orphaned && <span className="px-1.5 py-0.5 rounded border border-amber-900 bg-amber-950/30 text-amber-300">orphaned</span>}
-                        {selectedCheckout.worktree && <span className="px-1.5 py-0.5 rounded border border-emerald-900 bg-emerald-950/30 text-emerald-300">worktree</span>}
-                        {!selectedCheckout.dirty && !selectedCheckout.untracked && selectedCheckout.ahead === 0 && selectedCheckout.behind === 0 && selectedCheckout.unpushedCommits.length === 0 && !selectedCheckout.detached && !selectedCheckout.orphaned && (
-                          <span className="px-1.5 py-0.5 rounded border border-emerald-900 bg-emerald-950/30 text-emerald-300">clean</span>
+                        {selectedCheckout.dirty && (
+                          <span className="px-1.5 py-0.5 rounded border border-red-900 bg-red-950/30 text-red-300">
+                            dirty
+                          </span>
                         )}
+                        {selectedCheckout.untracked && (
+                          <span className="px-1.5 py-0.5 rounded border border-amber-900 bg-amber-950/30 text-amber-300">
+                            untracked
+                          </span>
+                        )}
+                        {selectedCheckout.ahead > 0 && (
+                          <span className="px-1.5 py-0.5 rounded border border-blue-900 bg-blue-950/30 text-blue-300">
+                            ahead {selectedCheckout.ahead}
+                          </span>
+                        )}
+                        {selectedCheckout.behind > 0 && (
+                          <span className="px-1.5 py-0.5 rounded border border-purple-900 bg-purple-950/30 text-purple-300">
+                            behind {selectedCheckout.behind}
+                          </span>
+                        )}
+                        {selectedCheckout.unpushedCommits.length > 0 && (
+                          <span className="px-1.5 py-0.5 rounded border border-blue-900 bg-blue-950/30 text-blue-300">
+                            unpushed {selectedCheckout.unpushedCommits.length}
+                          </span>
+                        )}
+                        {selectedCheckout.detached && (
+                          <span className="px-1.5 py-0.5 rounded border border-red-900 bg-red-950/30 text-red-300">
+                            detached
+                          </span>
+                        )}
+                        {selectedCheckout.orphaned && (
+                          <span className="px-1.5 py-0.5 rounded border border-amber-900 bg-amber-950/30 text-amber-300">
+                            orphaned
+                          </span>
+                        )}
+                        {selectedCheckout.worktree && (
+                          <span className="px-1.5 py-0.5 rounded border border-emerald-900 bg-emerald-950/30 text-emerald-300">
+                            worktree
+                          </span>
+                        )}
+                        {!selectedCheckout.dirty &&
+                          !selectedCheckout.untracked &&
+                          selectedCheckout.ahead === 0 &&
+                          selectedCheckout.behind === 0 &&
+                          selectedCheckout.unpushedCommits.length === 0 &&
+                          !selectedCheckout.detached &&
+                          !selectedCheckout.orphaned && (
+                            <span className="px-1.5 py-0.5 rounded border border-emerald-900 bg-emerald-950/30 text-emerald-300">
+                              clean
+                            </span>
+                          )}
                       </div>
                     </>
                   ) : (
@@ -420,11 +587,15 @@ export default function RepositoryExplorer({ panelParams }: RepositoryExplorerPr
               </div>
 
               <div className="space-y-2">
-                <span className="text-[10px] font-mono uppercase tracking-wider text-gray-500 font-bold block">QC Health</span>
+                <span className="text-[10px] font-mono uppercase tracking-wider text-gray-500 font-bold block">
+                  QC Health
+                </span>
                 <div className="bg-[#1a1a1c] p-3 rounded border border-[#3e3e3e]/40 text-[11px] font-mono space-y-2">
                   {selectedQC ? (
                     <>
-                      <div className={`inline-flex items-center gap-1.5 px-2 py-1 rounded border font-bold ${qcClassName(selectedQC.global_status)}`}>
+                      <div
+                        className={`inline-flex items-center gap-1.5 px-2 py-1 rounded border font-bold ${qcClassName(selectedQC.global_status)}`}
+                      >
                         <ShieldCheck size={12} />
                         <span>{selectedQC.global_status}</span>
                       </div>
@@ -437,17 +608,23 @@ export default function RepositoryExplorer({ panelParams }: RepositoryExplorerPr
               </div>
 
               <div className="space-y-1.5">
-                <span className="text-[10px] font-mono uppercase tracking-wider text-gray-500 font-bold">Description</span>
+                <span className="text-[10px] font-mono uppercase tracking-wider text-gray-500 font-bold">
+                  Description
+                </span>
                 <p className="text-xs text-gray-400 leading-normal bg-[#1a1a1c] p-3 rounded border border-[#3e3e3e]/40">
                   {selectedRepo.description || "No repository description."}
                 </p>
               </div>
 
               <div className="space-y-2">
-                <span className="text-[10px] font-mono uppercase tracking-wider text-gray-500 font-bold block">Assigned Projects</span>
+                <span className="text-[10px] font-mono uppercase tracking-wider text-gray-500 font-bold block">
+                  Assigned Projects
+                </span>
                 <div className="flex flex-wrap gap-1.5">
                   {getMappedProjectsForRepo(selectedRepo.full_name).length === 0 ? (
-                    <span className="text-xs italic text-gray-500 font-mono">Not placed in any Project</span>
+                    <span className="text-xs italic text-gray-500 font-mono">
+                      Not placed in any Project
+                    </span>
                   ) : (
                     getMappedProjectsForRepo(selectedRepo.full_name).map((project) => (
                       <ProjectPill key={project.id} project={project} onOpenProject={openProject} />
@@ -470,7 +647,9 @@ export default function RepositoryExplorer({ panelParams }: RepositoryExplorerPr
               <button
                 onClick={() => setDashView("overview")}
                 className={`px-4 text-xs font-mono font-bold flex items-center gap-1.5 transition-colors border-b-2 ${
-                  dashView === "overview" ? "border-[#007acc] text-white" : "border-transparent text-gray-400 hover:text-gray-200"
+                  dashView === "overview"
+                    ? "border-[#007acc] text-white"
+                    : "border-transparent text-gray-400 hover:text-gray-200"
                 }`}
               >
                 <Layers size={13} className="text-[#007acc]" />
@@ -479,7 +658,9 @@ export default function RepositoryExplorer({ panelParams }: RepositoryExplorerPr
               <button
                 onClick={() => setDashView("control")}
                 className={`px-4 text-xs font-mono font-bold flex items-center gap-1.5 transition-colors border-b-2 ${
-                  dashView === "control" ? "border-[#007acc] text-white" : "border-transparent text-gray-400 hover:text-gray-200"
+                  dashView === "control"
+                    ? "border-[#007acc] text-white"
+                    : "border-transparent text-gray-400 hover:text-gray-200"
                 }`}
               >
                 <ShieldCheck size={13} className="text-emerald-400" />
@@ -506,7 +687,7 @@ export default function RepositoryExplorer({ panelParams }: RepositoryExplorerPr
                     emptyCopy: "No issues found.",
                     rowTestId: "repo-issue-row",
                     rowLabelTestId: "issue-row-label",
-                    onOpen: (issue) => openIssue(selectedRepo, issue)
+                    onOpen: (issue) => openIssue(selectedRepo, issue),
                   })}
                   {renderIssueSection({
                     title: `PRs (${repoPRs.length})`,
@@ -519,13 +700,15 @@ export default function RepositoryExplorer({ panelParams }: RepositoryExplorerPr
                     emptyCopy: "No PRs found.",
                     rowTestId: "repo-pr-row",
                     rowLabelTestId: "pr-row-label",
-                    onOpen: (pr) => openPR(selectedRepo, pr)
+                    onOpen: (pr) => openPR(selectedRepo, pr),
                   })}
 
                   <section className="space-y-3">
                     <div className="flex items-center gap-2 border-b border-[#3e3e3e] pb-2">
                       <GitBranch size={14} className="text-blue-400" />
-                      <h3 className="text-xs font-mono font-bold text-white">Branches ({branches.length})</h3>
+                      <h3 className="text-xs font-mono font-bold text-white">
+                        Branches ({branches.length})
+                      </h3>
                     </div>
                     {branches.length === 0 ? (
                       <div className="bg-[#161618] p-8 rounded border border-[#3e3e3e]/40 text-center text-gray-500">
@@ -535,9 +718,16 @@ export default function RepositoryExplorer({ panelParams }: RepositoryExplorerPr
                     ) : (
                       <div className="space-y-2">
                         {branches.map((branch) => (
-                          <div key={branch.name} className="p-3 rounded bg-[#252526] border border-[#3e3e3e]/80 flex items-center justify-between gap-4">
-                            <span className="text-xs font-mono text-white break-all">{branch.name}</span>
-                            <span className="text-[10px] font-mono text-gray-500">{formatRelativeTime(branch.commit.date)}</span>
+                          <div
+                            key={branch.name}
+                            className="p-3 rounded bg-[#252526] border border-[#3e3e3e]/80 flex items-center justify-between gap-4"
+                          >
+                            <span className="text-xs font-mono text-white break-all">
+                              {branch.name}
+                            </span>
+                            <span className="text-[10px] font-mono text-gray-500">
+                              {formatRelativeTime(branch.commit.date)}
+                            </span>
                           </div>
                         ))}
                       </div>
@@ -564,16 +754,24 @@ export default function RepositoryExplorer({ panelParams }: RepositoryExplorerPr
                             <AlertCircle size={12} className="text-amber-400" />
                             GitHub Active Work
                           </div>
-                          <div className="text-xl text-white font-bold mt-1">{activeWork.activeWork.issues.length}</div>
-                          <div className="text-[10px] text-gray-500 font-mono mt-1">open issues in this repository</div>
+                          <div className="text-xl text-white font-bold mt-1">
+                            {activeWork.activeWork.issues.length}
+                          </div>
+                          <div className="text-[10px] text-gray-500 font-mono mt-1">
+                            open issues in this repository
+                          </div>
                         </div>
                         <div className="bg-[#252526] border border-[#3e3e3e]/80 rounded p-3 min-w-0">
                           <div className="text-[10px] font-mono text-gray-500 uppercase font-bold flex items-center gap-1.5">
                             <GitPullRequest size={12} className="text-purple-400" />
                             Linked PRs
                           </div>
-                          <div className="text-xl text-white font-bold mt-1">{activeWork.activeWork.pullRequests.length}</div>
-                          <div className="text-[10px] text-gray-500 font-mono mt-1">open pull requests checked for claims</div>
+                          <div className="text-xl text-white font-bold mt-1">
+                            {activeWork.activeWork.pullRequests.length}
+                          </div>
+                          <div className="text-[10px] text-gray-500 font-mono mt-1">
+                            open pull requests checked for claims
+                          </div>
                         </div>
                         <div className="bg-[#252526] border border-[#3e3e3e]/80 rounded p-3 min-w-0">
                           <div className="text-[10px] font-mono text-gray-500 uppercase font-bold flex items-center gap-1.5">
@@ -581,7 +779,9 @@ export default function RepositoryExplorer({ panelParams }: RepositoryExplorerPr
                             Local Resume
                           </div>
                           <div className="text-xs text-white font-bold mt-2 break-all">
-                            {activeWork.local.checkout?.path || activeWork.local.configError?.kind || "no matching checkout"}
+                            {activeWork.local.checkout?.path ||
+                              activeWork.local.configError?.kind ||
+                              "no matching checkout"}
                           </div>
                           <div className="text-[10px] text-gray-500 font-mono mt-1">
                             {activeWork.local.checkout?.branch || "no branch"}
@@ -592,10 +792,14 @@ export default function RepositoryExplorer({ panelParams }: RepositoryExplorerPr
                             <ShieldCheck size={12} className="text-emerald-400" />
                             QC Health
                           </div>
-                          <div className={`inline-flex mt-2 px-2 py-1 rounded border text-[11px] font-mono font-bold ${qcClassName(activeWork.qc.global_status)}`}>
+                          <div
+                            className={`inline-flex mt-2 px-2 py-1 rounded border text-[11px] font-mono font-bold ${qcClassName(activeWork.qc.global_status)}`}
+                          >
                             {activeWork.qc.global_status}
                           </div>
-                          <div className="text-[10px] text-gray-500 font-mono mt-1 break-words">{activeWork.qc.source}</div>
+                          <div className="text-[10px] text-gray-500 font-mono mt-1 break-words">
+                            {activeWork.qc.source}
+                          </div>
                         </div>
                       </div>
 
@@ -612,7 +816,9 @@ export default function RepositoryExplorer({ panelParams }: RepositoryExplorerPr
                       {activeWork.resumePackets.length === 0 ? (
                         <div className="bg-[#161618] p-8 rounded border border-[#3e3e3e]/40 text-center text-gray-500">
                           <CircleDot size={20} className="mx-auto text-gray-600 mb-2" />
-                          <p className="text-xs font-mono">No active PR-to-issue resume packets found.</p>
+                          <p className="text-xs font-mono">
+                            No active PR-to-issue resume packets found.
+                          </p>
                         </div>
                       ) : (
                         <div className="space-y-3">
@@ -624,11 +830,15 @@ export default function RepositoryExplorer({ panelParams }: RepositoryExplorerPr
                               <div className="flex flex-col lg:flex-row lg:items-start justify-between gap-3">
                                 <div className="min-w-0 space-y-1">
                                   <div className="flex items-center gap-2 flex-wrap">
-                                    <span className={`px-2 py-0.5 rounded border text-[10px] font-mono font-bold ${classificationClassName(packet.classification)}`}>
+                                    <span
+                                      className={`px-2 py-0.5 rounded border text-[10px] font-mono font-bold ${classificationClassName(packet.classification)}`}
+                                    >
                                       {packet.classification}
                                     </span>
                                     <span className="text-white text-sm font-bold break-words">
-                                      {packet.issue ? `#${packet.issue.number} ${packet.issue.title}` : "Unclaimed issue subtree"}
+                                      {packet.issue
+                                        ? `#${packet.issue.number} ${packet.issue.title}`
+                                        : "Unclaimed issue subtree"}
                                     </span>
                                   </div>
                                   <div className="text-[11px] text-gray-400 font-mono flex flex-wrap gap-x-3 gap-y-1">
@@ -654,23 +864,41 @@ export default function RepositoryExplorer({ panelParams }: RepositoryExplorerPr
 
                               <div className="grid grid-cols-1 md:grid-cols-3 gap-3 text-[11px] font-mono">
                                 <div className="bg-[#1a1a1c] border border-[#3e3e3e]/50 rounded p-2 min-w-0">
-                                  <div className="text-gray-500 uppercase text-[9.5px] font-bold mb-1">Claiming PR</div>
-                                  <div className="text-gray-300 break-all">{packet.pullRequest.headRefName}</div>
-                                  <div className="text-amber-300 mt-1">{formatShortSha(packet.pullRequest.headSha)}</div>
-                                </div>
-                                <div className="bg-[#1a1a1c] border border-[#3e3e3e]/50 rounded p-2 min-w-0">
-                                  <div className="text-gray-500 uppercase text-[9.5px] font-bold mb-1">Local Resumability</div>
-                                  <div className="text-gray-300 break-all">{packet.local?.path || "no local checkout"}</div>
-                                  <div className="text-gray-500 mt-1">
-                                    {packet.local ? `${packet.local.branch || "detached"} / ${packet.local.dirty || packet.local.untracked ? "uncommitted changes" : "worktree recorded"}` : "scan has no match"}
+                                  <div className="text-gray-500 uppercase text-[9.5px] font-bold mb-1">
+                                    Claiming PR
+                                  </div>
+                                  <div className="text-gray-300 break-all">
+                                    {packet.pullRequest.headRefName}
+                                  </div>
+                                  <div className="text-amber-300 mt-1">
+                                    {formatShortSha(packet.pullRequest.headSha)}
                                   </div>
                                 </div>
                                 <div className="bg-[#1a1a1c] border border-[#3e3e3e]/50 rounded p-2 min-w-0">
-                                  <div className="text-gray-500 uppercase text-[9.5px] font-bold mb-1">QC Doctor</div>
-                                  <div className={`inline-flex px-2 py-0.5 rounded border font-bold ${qcClassName(packet.qc.global_status)}`}>
+                                  <div className="text-gray-500 uppercase text-[9.5px] font-bold mb-1">
+                                    Local Resumability
+                                  </div>
+                                  <div className="text-gray-300 break-all">
+                                    {packet.local?.path || "no local checkout"}
+                                  </div>
+                                  <div className="text-gray-500 mt-1">
+                                    {packet.local
+                                      ? `${packet.local.branch || "detached"} / ${packet.local.dirty || packet.local.untracked ? "uncommitted changes" : "worktree recorded"}`
+                                      : "scan has no match"}
+                                  </div>
+                                </div>
+                                <div className="bg-[#1a1a1c] border border-[#3e3e3e]/50 rounded p-2 min-w-0">
+                                  <div className="text-gray-500 uppercase text-[9.5px] font-bold mb-1">
+                                    QC Doctor
+                                  </div>
+                                  <div
+                                    className={`inline-flex px-2 py-0.5 rounded border font-bold ${qcClassName(packet.qc.global_status)}`}
+                                  >
                                     {packet.qc.global_status}
                                   </div>
-                                  <div className="text-gray-500 mt-1 break-words">{packet.qc.source_detail}</div>
+                                  <div className="text-gray-500 mt-1 break-words">
+                                    {packet.qc.source_detail}
+                                  </div>
                                 </div>
                               </div>
                             </div>
@@ -685,7 +913,10 @@ export default function RepositoryExplorer({ panelParams }: RepositoryExplorerPr
           </div>
         </div>
       ) : showProjectsOverview ? (
-        <div data-testid="projects-dashboard" className="flex-1 flex min-h-0 overflow-hidden bg-[#141416]">
+        <div
+          data-testid="projects-dashboard"
+          className="flex-1 flex min-h-0 overflow-hidden bg-[#141416]"
+        >
           <div className="flex-1 overflow-y-auto p-5 custom-scrollbar">
             {projectTags.length === 0 ? (
               <div className="h-full flex flex-col items-center justify-center text-gray-500">
@@ -695,8 +926,13 @@ export default function RepositoryExplorer({ panelParams }: RepositoryExplorerPr
             ) : (
               <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4.5">
                 {projectTags.map((project) => {
-                  const projectRepos = repos.filter((repo) => project.repos.includes(repo.full_name));
-                  const issueCount = projectRepos.reduce((total, repo) => total + (repo.open_issues_count ?? 0), 0);
+                  const projectRepos = repos.filter((repo) =>
+                    project.repos.includes(repo.full_name),
+                  );
+                  const issueCount = projectRepos.reduce(
+                    (total, repo) => total + (repo.open_issues_count ?? 0),
+                    0,
+                  );
                   return (
                     <ProjectCard
                       key={project.id}
@@ -704,7 +940,9 @@ export default function RepositoryExplorer({ panelParams }: RepositoryExplorerPr
                       repoCount={projectRepos.length}
                       issueCount={issueCount}
                       onOpenProject={openProject}
-                      onManageProject={(nextProject) => setAssignmentTarget({ type: "project", project: nextProject })}
+                      onManageProject={(nextProject) =>
+                        setAssignmentTarget({ type: "project", project: nextProject })
+                      }
                     />
                   );
                 })}
@@ -713,13 +951,21 @@ export default function RepositoryExplorer({ panelParams }: RepositoryExplorerPr
           </div>
         </div>
       ) : activeProjectDashboard ? (
-        <div data-testid="project-dashboard" className="flex-1 flex min-h-0 overflow-hidden bg-[#18181a]">
+        <div
+          data-testid="project-dashboard"
+          className="flex-1 flex min-h-0 overflow-hidden bg-[#18181a]"
+        >
           <div className="w-80 border-r border-[#3e3e3e] bg-[#222224] p-5 overflow-y-auto select-none">
             <div className="space-y-5">
               <div className="flex items-start gap-3">
-                <span className="mt-1 h-3 w-3 rounded-full border border-black/30 shrink-0" style={{ backgroundColor: activeProjectDashboard.color }} />
+                <span
+                  className="mt-1 h-3 w-3 rounded-full border border-black/30 shrink-0"
+                  style={{ backgroundColor: activeProjectDashboard.color }}
+                />
                 <div className="min-w-0">
-                  <h3 className="font-bold text-white text-sm tracking-tight leading-snug break-words">{activeProjectDashboard.name}</h3>
+                  <h3 className="font-bold text-white text-sm tracking-tight leading-snug break-words">
+                    {activeProjectDashboard.name}
+                  </h3>
                   <p className="text-xs text-gray-500 font-mono">Project dashboard</p>
                 </div>
               </div>
@@ -731,7 +977,12 @@ export default function RepositoryExplorer({ panelParams }: RepositoryExplorerPr
                 </div>
                 <div className="flex justify-between border-b border-[#2a2a2c] pb-1.5">
                   <span className="text-gray-500">Issues:</span>
-                  <span className="text-gray-300">{activeProjectRepos.reduce((total, repo) => total + (repo.open_issues_count ?? 0), 0)}</span>
+                  <span className="text-gray-300">
+                    {activeProjectRepos.reduce(
+                      (total, repo) => total + (repo.open_issues_count ?? 0),
+                      0,
+                    )}
+                  </span>
                 </div>
                 <div className="flex justify-between pt-0.5">
                   <span className="text-gray-500">Explorer filter:</span>
@@ -740,7 +991,9 @@ export default function RepositoryExplorer({ panelParams }: RepositoryExplorerPr
               </div>
               <button
                 type="button"
-                onClick={() => setAssignmentTarget({ type: "project", project: activeProjectDashboard })}
+                onClick={() =>
+                  setAssignmentTarget({ type: "project", project: activeProjectDashboard })
+                }
                 className="w-full bg-[#094771] hover:bg-[#0e5f95] text-white text-xs rounded px-2 py-1.5 text-left font-mono"
               >
                 Manage Project
@@ -753,7 +1006,9 @@ export default function RepositoryExplorer({ panelParams }: RepositoryExplorerPr
               <section className="space-y-3">
                 <div className="h-10 bg-[#252526] border border-[#3e3e3e] px-4 flex items-center gap-2 shrink-0 select-none rounded">
                   <Layers size={14} className="text-[#007acc]" />
-                  <span className="text-xs font-mono font-bold text-white">Project Repositories</span>
+                  <span className="text-xs font-mono font-bold text-white">
+                    Project Repositories
+                  </span>
                 </div>
                 {activeProjectRepos.length === 0 ? (
                   <div className="p-8 rounded border border-[#3e3e3e]/40 text-center text-gray-500">
@@ -769,7 +1024,9 @@ export default function RepositoryExplorer({ panelParams }: RepositoryExplorerPr
                         projects={getMappedProjectsForRepo(repo.full_name)}
                         onOpenRepo={openRepo}
                         onOpenProject={openProject}
-                        onManageProjects={(nextRepo) => setAssignmentTarget({ type: "repo", repo: nextRepo })}
+                        onManageProjects={(nextRepo) =>
+                          setAssignmentTarget({ type: "repo", repo: nextRepo })
+                        }
                       />
                     ))}
                   </div>
@@ -787,7 +1044,7 @@ export default function RepositoryExplorer({ panelParams }: RepositoryExplorerPr
                 emptyCopy: "No project issues found.",
                 rowTestId: "project-issue-row",
                 rowLabelTestId: "issue-row-label",
-                onOpen: openProjectIssue
+                onOpen: openProjectIssue,
               })}
               {renderIssueSection({
                 title: `PRs (${filteredProjectPRs.length})`,
@@ -800,7 +1057,7 @@ export default function RepositoryExplorer({ panelParams }: RepositoryExplorerPr
                 emptyCopy: "No project PRs found.",
                 rowTestId: "project-pr-row",
                 rowLabelTestId: "pr-row-label",
-                onOpen: openProjectPR
+                onOpen: openProjectPR,
               })}
             </div>
           </div>
@@ -811,13 +1068,22 @@ export default function RepositoryExplorer({ panelParams }: RepositoryExplorerPr
             <div className="p-4 border-b border-[#3e3e3e] bg-[#222224] flex flex-wrap items-center justify-between gap-4 select-none shrink-0">
               <div className="flex items-center gap-3 flex-1 min-w-[280px]">
                 {(() => {
-                  const activeProject = projectTags.find((project) => project.id === selectedProjectFilter);
-                  if (!activeProject) return null;
+                  const activeProject = projectTags.find(
+                    (project) => project.id === selectedProjectFilter,
+                  );
+                  if (!activeProject) {
+                    return null;
+                  }
                   return (
                     <div className="flex items-center gap-2 bg-[#094771]/50 border border-[#007acc]/45 pl-2.5 pr-1.5 py-1 rounded text-xs select-none shrink-0">
-                      <span className="w-1.5 h-1.5 rounded-full shrink-0" style={{ backgroundColor: activeProject.color }} />
+                      <span
+                        className="w-1.5 h-1.5 rounded-full shrink-0"
+                        style={{ backgroundColor: activeProject.color }}
+                      />
                       <span className="text-gray-400 font-mono text-[10.5px]">Project:</span>
-                      <span className="text-white font-semibold font-mono">{activeProject.name}</span>
+                      <span className="text-white font-semibold font-mono">
+                        {activeProject.name}
+                      </span>
                       <button
                         type="button"
                         onClick={() => setSelectedProjectFilter("all")}
@@ -840,7 +1106,11 @@ export default function RepositoryExplorer({ panelParams }: RepositoryExplorerPr
                     className="w-full bg-transparent outline-none placeholder-gray-600 font-mono"
                   />
                   {searchQuery && (
-                    <button type="button" onClick={() => setSearchQuery("")} className="text-gray-500 hover:text-white shrink-0 p-0.5 rounded cursor-pointer">
+                    <button
+                      type="button"
+                      onClick={() => setSearchQuery("")}
+                      className="text-gray-500 hover:text-white shrink-0 p-0.5 rounded cursor-pointer"
+                    >
                       <X size={11} />
                     </button>
                   )}
@@ -856,9 +1126,15 @@ export default function RepositoryExplorer({ panelParams }: RepositoryExplorerPr
             {sortedRepos.length === 0 ? (
               <div className="flex-1 flex flex-col items-center justify-center p-8 text-gray-500">
                 <Inbox size={32} className="text-gray-600 mb-3" />
-                <p className="text-xs font-mono">No matching repository index matches current filter parameters.</p>
+                <p className="text-xs font-mono">
+                  No matching repository index matches current filter parameters.
+                </p>
                 {searchQuery && (
-                  <button type="button" onClick={() => setSearchQuery("")} className="text-[#007acc] hover:underline text-xs mt-2 font-mono cursor-pointer">
+                  <button
+                    type="button"
+                    onClick={() => setSearchQuery("")}
+                    className="text-[#007acc] hover:underline text-xs mt-2 font-mono cursor-pointer"
+                  >
                     Clear search
                   </button>
                 )}
@@ -873,7 +1149,9 @@ export default function RepositoryExplorer({ panelParams }: RepositoryExplorerPr
                       projects={getMappedProjectsForRepo(repo.full_name)}
                       onOpenRepo={openRepo}
                       onOpenProject={openProject}
-                      onManageProjects={(nextRepo) => setAssignmentTarget({ type: "repo", repo: nextRepo })}
+                      onManageProjects={(nextRepo) =>
+                        setAssignmentTarget({ type: "repo", repo: nextRepo })
+                      }
                       onContextMenu={(event) => {
                         event.preventDefault();
                         setContextRepo(repo);
@@ -893,7 +1171,10 @@ export default function RepositoryExplorer({ panelParams }: RepositoryExplorerPr
           ref={contextPopupRef}
           data-testid="repo-context-popup"
           className="fixed z-50 w-72 max-w-[calc(100vw-1rem)]"
-          style={{ left: `${contextPopupPos?.left ?? contextPos.x}px`, top: `${contextPopupPos?.top ?? contextPos.y}px` }}
+          style={{
+            left: `${contextPopupPos?.left ?? contextPos.x}px`,
+            top: `${contextPopupPos?.top ?? contextPos.y}px`,
+          }}
           onClick={(event) => event.stopPropagation()}
           onContextMenu={(event) => event.preventDefault()}
         >
@@ -939,7 +1220,7 @@ async function loadArray<T>(url: string, shapeMessage: string): Promise<T[]> {
   if (!response.ok) {
     throw new Error(`${url} failed with HTTP ${response.status}`);
   }
-  const payload = await response.json() as unknown;
+  const payload = (await response.json()) as unknown;
   invariant(Array.isArray(payload), shapeMessage);
   return payload as T[];
 }
@@ -970,7 +1251,7 @@ function renderIssueSection<T extends Issue | PullRequest>({
   emptyCopy,
   rowTestId,
   rowLabelTestId,
-  onOpen
+  onOpen,
 }: {
   title: string;
   icon: React.ReactNode;
@@ -991,7 +1272,12 @@ function renderIssueSection<T extends Issue | PullRequest>({
           {icon}
           <h3 className="text-xs font-mono font-bold text-white">{title}</h3>
         </div>
-        <LabelFilterSelect labels={labels} value={labelValue} onChange={onLabelChange} testId={labelTestId} />
+        <LabelFilterSelect
+          labels={labels}
+          value={labelValue}
+          onChange={onLabelChange}
+          testId={labelTestId}
+        />
       </div>
       {rows.length === 0 ? (
         <div className="bg-[#161618] p-8 rounded border border-[#3e3e3e]/40 text-center text-gray-500">
@@ -1010,7 +1296,9 @@ function renderIssueSection<T extends Issue | PullRequest>({
             >
               <div className="space-y-1.5 min-w-0">
                 <div className="flex items-center gap-2 flex-wrap">
-                  <span className="text-xs font-bold text-white tracking-tight break-words">{row.title}</span>
+                  <span className="text-xs font-bold text-white tracking-tight break-words">
+                    {row.title}
+                  </span>
                   <span className="text-[10px] text-gray-500 font-mono">#{row.number}</span>
                 </div>
                 <div className="text-[11px] text-gray-400 break-words leading-normal">
@@ -1018,7 +1306,8 @@ function renderIssueSection<T extends Issue | PullRequest>({
                 </div>
                 <div className="flex items-center gap-3 pt-1.5 flex-wrap">
                   <div className="text-[10px] text-gray-500 font-mono">
-                    Opened by <strong className="text-gray-300">@{row.user.login}</strong> {formatRelativeTime(row.created_at)}
+                    Opened by <strong className="text-gray-300">@{row.user.login}</strong>{" "}
+                    {formatRelativeTime(row.created_at)}
                   </div>
                   {row.labels.map((label) => (
                     <span
@@ -1028,7 +1317,7 @@ function renderIssueSection<T extends Issue | PullRequest>({
                       style={{
                         backgroundColor: `#${label.color}15`,
                         borderColor: `#${label.color}40`,
-                        color: `#${label.color}`
+                        color: `#${label.color}`,
                       }}
                     >
                       {label.name}
@@ -1037,7 +1326,8 @@ function renderIssueSection<T extends Issue | PullRequest>({
                 </div>
               </div>
               <span className="shrink-0 text-[10px] text-gray-500 font-mono">
-                Comments: {typeof row.comments === "number" ? row.comments : row.comments?.length ?? 0}
+                Comments:{" "}
+                {typeof row.comments === "number" ? row.comments : (row.comments?.length ?? 0)}
               </span>
             </button>
           ))}
@@ -1048,24 +1338,34 @@ function renderIssueSection<T extends Issue | PullRequest>({
 }
 
 function formatDate(isoString?: string | null) {
-  if (!isoString) return "No commits";
+  if (!isoString) {
+    return "No commits";
+  }
   return new Date(isoString).toLocaleDateString(undefined, {
     year: "numeric",
     month: "short",
-    day: "numeric"
+    day: "numeric",
   });
 }
 
 function formatRelativeTime(isoString?: string | null) {
-  if (!isoString) return "No commits";
+  if (!isoString) {
+    return "No commits";
+  }
   const diff = Date.now() - new Date(isoString).getTime();
   const sec = Math.floor(diff / 1000);
   const min = Math.floor(sec / 60);
   const hrs = Math.floor(min / 60);
   const days = Math.floor(hrs / 24);
 
-  if (sec < 60) return "Just now";
-  if (min < 60) return `${min}m ago`;
-  if (hrs < 24) return `${hrs}h ${min % 60}m ago`;
+  if (sec < 60) {
+    return "Just now";
+  }
+  if (min < 60) {
+    return `${min}m ago`;
+  }
+  if (hrs < 24) {
+    return `${hrs}h ${min % 60}m ago`;
+  }
   return `${days} days ago`;
 }

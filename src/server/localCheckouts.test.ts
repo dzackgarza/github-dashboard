@@ -1,13 +1,9 @@
-import { afterEach, describe, expect, it } from "vitest";
 import { execFileSync } from "node:child_process";
-import { mkdtempSync, rmSync, writeFileSync, mkdirSync } from "node:fs";
-import { join } from "node:path";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import {
-  inspectGitCheckout,
-  normalizeGitHubRemote,
-  scanLocalCheckouts,
-} from "./localCheckouts";
+import { join } from "node:path";
+import { afterEach, describe, expect, it } from "vitest";
+import { inspectGitCheckout, normalizeGitHubRemote, scanLocalCheckouts } from "./localCheckouts";
 
 let tempDirs: string[] = [];
 
@@ -68,10 +64,18 @@ afterEach(() => {
 
 describe("normalizeGitHubRemote", () => {
   it("normalizes SSH, ssh://, HTTPS, and git+ssh GitHub remotes to owner/repo", () => {
-    expect(normalizeGitHubRemote("git@github.com:dzackgarza/github-dashboard.git")).toBe("dzackgarza/github-dashboard");
-    expect(normalizeGitHubRemote("ssh://git@github.com/dzackgarza/github-dashboard.git")).toBe("dzackgarza/github-dashboard");
-    expect(normalizeGitHubRemote("https://github.com/dzackgarza/github-dashboard.git")).toBe("dzackgarza/github-dashboard");
-    expect(normalizeGitHubRemote("git+ssh://git@github.com/dzackgarza/github-dashboard.git")).toBe("dzackgarza/github-dashboard");
+    expect(normalizeGitHubRemote("git@github.com:dzackgarza/github-dashboard.git")).toBe(
+      "dzackgarza/github-dashboard",
+    );
+    expect(normalizeGitHubRemote("ssh://git@github.com/dzackgarza/github-dashboard.git")).toBe(
+      "dzackgarza/github-dashboard",
+    );
+    expect(normalizeGitHubRemote("https://github.com/dzackgarza/github-dashboard.git")).toBe(
+      "dzackgarza/github-dashboard",
+    );
+    expect(normalizeGitHubRemote("git+ssh://git@github.com/dzackgarza/github-dashboard.git")).toBe(
+      "dzackgarza/github-dashboard",
+    );
   });
 });
 
@@ -168,7 +172,9 @@ describe("scanLocalCheckouts", () => {
 
     const inventory = scanLocalCheckouts([repo, missingRoot]);
 
-    expect(inventory.checkouts.map((checkout) => checkout.repositoryFullName)).toContain("dzackgarza/scan-repo");
+    expect(inventory.checkouts.map((checkout) => checkout.repositoryFullName)).toContain(
+      "dzackgarza/scan-repo",
+    );
     expect(inventory.rootErrors).toEqual([
       expect.objectContaining({
         path: missingRoot,

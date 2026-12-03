@@ -147,14 +147,18 @@ describe("parseQCDoctorPayload", () => {
     delete (missingFindings as { findings?: unknown }).findings;
 
     expect(() => parseQCDoctorPayload(missingFindings)).toThrow(/schema drift/);
-    expect(() => parseQCDoctorPayload({
-      ...goldenDoctorPayload,
-      global_status: "outdated",
-    })).toThrow(/schema drift: global_status/);
-    expect(() => parseQCDoctorPayload({
-      ...goldenDoctorPayload,
-      installation_state: "installed",
-    })).toThrow(/schema drift: installation_state/);
+    expect(() =>
+      parseQCDoctorPayload({
+        ...goldenDoctorPayload,
+        global_status: "outdated",
+      }),
+    ).toThrow(/schema drift: global_status/);
+    expect(() =>
+      parseQCDoctorPayload({
+        ...goldenDoctorPayload,
+        installation_state: "installed",
+      }),
+    ).toThrow(/schema drift: installation_state/);
   });
 });
 
@@ -167,7 +171,9 @@ describe("parseQCDoctorPayloadFromText", () => {
   });
 
   it("accepts only the explicit ai-review-ci doctor check-run fence", () => {
-    const parsed = parseQCDoctorPayloadFromText(`doctor payload\n\n\`\`\`ai-review-ci-doctor-json\n${JSON.stringify(goldenDoctorPayload)}\n\`\`\``);
+    const parsed = parseQCDoctorPayloadFromText(
+      `doctor payload\n\n\`\`\`ai-review-ci-doctor-json\n${JSON.stringify(goldenDoctorPayload)}\n\`\`\``,
+    );
 
     expect(parsed.tool_version).toBe("0.0.0");
   });
@@ -175,11 +181,11 @@ describe("parseQCDoctorPayloadFromText", () => {
   it("rejects incidental JSON in prose or generic JSON fences", () => {
     const payloadJson = JSON.stringify(goldenDoctorPayload);
 
-    expect(() => parseQCDoctorPayloadFromText(`summary before ${payloadJson} summary after`)).toThrow(
-      /raw JSON or a fenced ai-review-ci-doctor-json block/
-    );
+    expect(() =>
+      parseQCDoctorPayloadFromText(`summary before ${payloadJson} summary after`),
+    ).toThrow(/raw JSON or a fenced ai-review-ci-doctor-json block/);
     expect(() => parseQCDoctorPayloadFromText(`\`\`\`json\n${payloadJson}\n\`\`\``)).toThrow(
-      /raw JSON or a fenced ai-review-ci-doctor-json block/
+      /raw JSON or a fenced ai-review-ci-doctor-json block/,
     );
   });
 });

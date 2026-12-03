@@ -1,6 +1,5 @@
 export function invariant(condition: unknown, message: string): asserts condition {
-  if (!condition) {
+  if (!Boolean(condition)) {
     throw new Error(message);
   }
-
 }

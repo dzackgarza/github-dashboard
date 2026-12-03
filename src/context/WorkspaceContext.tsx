@@ -1,5 +1,5 @@
 import { createContext, useContext } from "react";
-import { Repo, ProjectTag, SyncLog, RateLimit, Tab, User } from "../types";
+import type { ProjectTag, RateLimit, Repo, SyncLog, Tab, User } from "../types";
 
 export interface WorkspaceContextType {
   repos: Repo[];
@@ -24,7 +24,14 @@ export interface WorkspaceContextType {
   onCreateProjectWithRepo: (name: string, repoFullName: string) => void;
   onRemoveRepoFromTag: (tagId: string, repoFullName: string) => void;
   onDeleteProjectTag: (tagId: string) => void;
-  openTabs: (id: string, type: Tab["type"], title: string, owner?: string, repo?: string, number?: number) => void;
+  openTabs: (
+    id: string,
+    type: Tab["type"],
+    title: string,
+    owner?: string,
+    repo?: string,
+    number?: number,
+  ) => void;
 }
 
 export const WorkspaceContext = createContext<WorkspaceContextType | null>(null);

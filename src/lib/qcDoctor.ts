@@ -9,7 +9,7 @@ export const QC_DOCTOR_GLOBAL_STATUSES = [
   "intentional_exception",
 ] as const;
 
-export type QCDoctorGlobalStatus = typeof QC_DOCTOR_GLOBAL_STATUSES[number];
+export type QCDoctorGlobalStatus = (typeof QC_DOCTOR_GLOBAL_STATUSES)[number];
 
 export const QC_DOCTOR_INSTALLATION_STATES = [
   "compliant",
@@ -19,7 +19,7 @@ export const QC_DOCTOR_INSTALLATION_STATES = [
   "unknown",
 ] as const;
 
-export type QCDoctorInstallationState = typeof QC_DOCTOR_INSTALLATION_STATES[number];
+export type QCDoctorInstallationState = (typeof QC_DOCTOR_INSTALLATION_STATES)[number];
 
 const QC_DOCTOR_PROFILE_NAMES = ["python", "bun", "bun-playwright", "rust", "sage"] as const;
 const QC_DOCTOR_OBSERVED_PROFILES = [...QC_DOCTOR_PROFILE_NAMES, "unknown"] as const;
@@ -40,11 +40,11 @@ const QC_DOCTOR_BRANCH_PROTECTION_STATES = [
   "unverifiable",
 ] as const;
 
-export type QCDoctorProfileName = typeof QC_DOCTOR_PROFILE_NAMES[number];
-export type QCDoctorObservedProfile = typeof QC_DOCTOR_OBSERVED_PROFILES[number];
-export type QCDoctorFindingSeverity = typeof QC_DOCTOR_FINDING_SEVERITIES[number];
-export type QCDoctorFindingSurface = typeof QC_DOCTOR_FINDING_SURFACES[number];
-export type QCDoctorBranchProtectionState = typeof QC_DOCTOR_BRANCH_PROTECTION_STATES[number];
+export type QCDoctorProfileName = (typeof QC_DOCTOR_PROFILE_NAMES)[number];
+export type QCDoctorObservedProfile = (typeof QC_DOCTOR_OBSERVED_PROFILES)[number];
+export type QCDoctorFindingSeverity = (typeof QC_DOCTOR_FINDING_SEVERITIES)[number];
+export type QCDoctorFindingSurface = (typeof QC_DOCTOR_FINDING_SURFACES)[number];
+export type QCDoctorBranchProtectionState = (typeof QC_DOCTOR_BRANCH_PROTECTION_STATES)[number];
 
 const NonEmptyStringSchema = z.string().min(1);
 const QCDoctorProfileNameSchema = z.enum(QC_DOCTOR_PROFILE_NAMES);
@@ -177,10 +177,12 @@ export interface QCHealth {
 }
 
 function formatZodError(error: z.ZodError): string {
-  return error.issues.map((issue) => {
-    const path = issue.path.length > 0 ? issue.path.join(".") : "root";
-    return `${path}: ${issue.message}`;
-  }).join("; ");
+  return error.issues
+    .map((issue) => {
+      const path = issue.path.length > 0 ? issue.path.join(".") : "root";
+      return `${path}: ${issue.message}`;
+    })
+    .join("; ");
 }
 
 export function parseQCDoctorPayload(raw: unknown): QCDoctorPayload {
@@ -192,7 +194,8 @@ export function parseQCDoctorPayload(raw: unknown): QCDoctorPayload {
 }
 
 const QC_DOCTOR_CHECK_RUN_FENCE_NAME = "ai-review-ci-doctor-json";
-const QC_DOCTOR_CHECK_RUN_FENCE_PATTERN = /```ai-review-ci-doctor-json[^\S\r\n]*\r?\n([\s\S]*?)```/gi;
+const QC_DOCTOR_CHECK_RUN_FENCE_PATTERN =
+  /```ai-review-ci-doctor-json[^\S\r\n]*\r?\n([\s\S]*?)```/gi;
 
 export function parseQCDoctorPayloadFromText(text: string): QCDoctorPayload {
   const trimmed = text.trim();
@@ -211,7 +214,7 @@ export function parseQCDoctorPayloadFromText(text: string): QCDoctorPayload {
 
   if (candidates.length === 0) {
     throw new Error(
-      `ai-review-ci doctor payload text must be raw JSON or a fenced ${QC_DOCTOR_CHECK_RUN_FENCE_NAME} block.`
+      `ai-review-ci doctor payload text must be raw JSON or a fenced ${QC_DOCTOR_CHECK_RUN_FENCE_NAME} block.`,
     );
   }
 

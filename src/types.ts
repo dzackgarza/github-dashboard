@@ -67,9 +67,7 @@ export interface CIRun {
   logs?: string;
 }
 
-export type SecurityClassState =
-  | { configured: true; open: number }
-  | { configured: false };
+export type SecurityClassState = { configured: true; open: number } | { configured: false };
 
 export interface SecurityAlerts {
   dependabot: SecurityClassState;
