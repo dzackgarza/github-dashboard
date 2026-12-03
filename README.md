@@ -6,7 +6,7 @@ It integrates a multi-pane layout, command palette, and caching.
 ## Installation
 
 ```bash
-npm install
+bun install --frozen-lockfile
 ```
 
 ## Usage
@@ -19,10 +19,16 @@ just dev
 
 The server listens on `http://localhost:3002`.
 
-To run verification checks and end-to-end tests:
+To run type checking and unit tests:
 
 ```bash
 just test
+```
+
+For the central QC and Playwright gate:
+
+```bash
+QC_ENFORCEMENT=all direnv exec . just test-ci
 ```
 
 ## Configuration

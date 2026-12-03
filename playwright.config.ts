@@ -19,7 +19,7 @@ export default defineConfig({
     trace: "retain-on-failure",
   },
   webServer: {
-    command: "direnv exec . npm run dev",
+    command: "direnv exec . bun run dev",
     url: baseURL,
     reuseExistingServer: false,
     env: {

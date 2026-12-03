@@ -10,7 +10,7 @@ import {
   X
 } from "lucide-react";
 import { Label, ProjectTag, Repo } from "../types";
-import { invariant } from "../utils/invariant";
+import { normalizeProjectTopicName } from "../utils/projectTopics";
 
 export interface BreadcrumbItem {
   label: string;
@@ -286,16 +286,23 @@ export function ProjectAssignmentDialog({
   onDeleteProjectTag: (tagId: string) => void;
 }) {
   const [projectName, setProjectName] = useState("");
+  const [projectError, setProjectError] = useState<string | null>(null);
 
   if (!target) {
     return null;
   }
 
   const submitCreate = (repo: Repo) => {
-    const name = projectName.trim();
-    invariant(name.length > 0, "Project name is required.");
+    let name: string;
+    try {
+      name = normalizeProjectTopicName(projectName);
+    } catch (err) {
+      setProjectError(err instanceof Error ? err.message : String(err));
+      return;
+    }
     onCreateProjectWithRepo(name, repo.full_name);
     setProjectName("");
+    setProjectError(null);
     onClose();
   };
 
@@ -357,9 +364,9 @@ export function ProjectAssignmentDialog({
                   <input
                     data-testid="project-assignment-create-input"
                     value={projectName}
-                    onChange={(event) => setProjectName(event.target.value)}
+                    onChange={(event) => { setProjectName(event.target.value); setProjectError(null); }}
                     onKeyDown={(event) => {
-                      if (event.key === "Enter") {
+                      if (event.key === "Enter" && projectName.trim()) {
                         submitCreate(target.repo);
                       }
                     }}
@@ -368,14 +375,16 @@ export function ProjectAssignmentDialog({
                   />
                   <button
                     data-testid="project-assignment-create-button"
+                    disabled={!projectName.trim()}
                     type="button"
                     onClick={() => submitCreate(target.repo)}
-                    className="rounded bg-[#094771] px-2.5 py-1.5 text-xs font-mono font-semibold text-white hover:bg-[#0e5f95] inline-flex items-center gap-1"
+                    className="rounded bg-[#094771] px-2.5 py-1.5 text-xs font-mono font-semibold text-white hover:bg-[#0e5f95] disabled:opacity-50 inline-flex items-center gap-1"
                   >
                     <Plus size={12} />
                     Create
                   </button>
                 </div>
+                {projectError && <p role="alert" className="text-red-400 text-xs">{projectError}</p>}
               </section>
 
               <section className="space-y-2">

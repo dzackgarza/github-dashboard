@@ -1,18 +1,23 @@
 [private]
 dev:
-    direnv exec . npm run dev
+    direnv exec . bun run dev
 
 [private]
 build:
-    npm run build
+    bun run build
 
 [private]
 test:
-    @just -f ~/ai-review-ci/justfiles/bun.just -d . test
+    @just -f ~/ai-review-ci/justfiles/bun.just -d . _tsc
+    @just -f ~/ai-review-ci/justfiles/bun.just -d . _bun-test
 
 [private]
 test-ci:
-    @just -f ~/ai-review-ci/justfiles/bun.just -d . test-ci
+    @python3 ~/ai-review-ci/scripts/ci-triage.py bun-playwright
+
+[private]
+app-boot:
+    @just -f ~/ai-review-ci/justfiles/bun.just -d . app-boot
 
 [doc("Run one test file or an exact case in that file.")]
 test-file file case="":

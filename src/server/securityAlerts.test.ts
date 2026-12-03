@@ -86,7 +86,7 @@ describe("PR detail security telemetry", () => {
   });
 
   it.each(["forbidden", "hidden", "unauthenticated", "rate-limited", "secondary-limit", "unavailable",
-    "later-page-failure", "cycle", "foreign-link", "wrong-repository", "malformed-link", "changed-filter", "no-analysis"])("fails closed for %s", async repo => {
+    "later-page-failure", "cycle", "foreign-link", "wrong-repository", "malformed-link", "changed-filter", "no-analysis", "non-json", "network-error", "malformed-array"])("fails closed for %s", async repo => {
     const response = await details(repo);
     expect(response.status).toBe(502);
     const body = await response.json();
@@ -102,5 +102,28 @@ describe("PR detail security telemetry", () => {
     expect(body.ci_status.security_alerts.totalOpen).toBe(101);
     const html = renderToStaticMarkup(createElement(SecurityAlertsPanel, { alerts: body.ci_status.security_alerts }));
     expect(html).toContain("101 security alerts");
+  });
+});
+
+describe("workspace index and GitHub GraphQL boundary", () => {
+  it("includes an empty repository without inventing a commit time, sorted after nonempty repositories", async () => {
+    const response = await fetch(baseUrl + "/api/github/repos");
+    expect(response.status).toBe(200);
+    const body = await response.json();
+    expect(body.repos.map((repo: { full_name: string; latest_commit_at: string | null }) => [repo.full_name, repo.latest_commit_at])).toEqual([
+      ["fixture/recent", "2026-01-01T00:00:00.000Z"],
+      ["fixture/empty", null],
+    ]);
+  });
+
+  it.each([
+    ["html-error", "GitHub GraphQL request failed with status 502"],
+    ["partial-error", "GraphQL failed"],
+    ["missing-data", "GitHub GraphQL response data is missing"],
+  ])("fails loudly at the actual branch route for %s", async (repo, message) => {
+    const response = await fetch(baseUrl + "/api/github/repos/fixture/" + repo + "/branches");
+    expect(response.status).toBe(500);
+    const body = await response.json();
+    expect(body.error).toContain(message);
   });
 });

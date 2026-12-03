@@ -1,0 +1,95 @@
+import { expect, test, type Page } from "@playwright/test";
+import { spawn, type ChildProcess } from "node:child_process";
+import { createServer } from "node:net";
+import { once } from "node:events";
+import { setTimeout as delay } from "node:timers/promises";
+
+let child: ChildProcess;
+let baseUrl: string;
+
+test.beforeAll(async () => {
+  const socket = createServer();
+  socket.listen(0, "127.0.0.1");
+  await once(socket, "listening");
+  const address = socket.address();
+  if (!address || typeof address === "string") throw new Error("No fixture port");
+  const port = address.port;
+  socket.close();
+  await once(socket, "close");
+  baseUrl = "http://127.0.0.1:" + port;
+  child = spawn("node", ["--import", "tsx", "--import", "./tests/fixtures/security-alert-api.mjs", "server.ts"], {
+    env: { ...process.env, PORT: String(port), GITHUB_TOKEN: "fixture-not-a-credential", DASHBOARD_BROWSER_FIXTURE: "1" },
+    stdio: ["ignore", "pipe", "pipe"]
+  });
+  let output = "";
+  child.stdout?.on("data", chunk => { output += String(chunk); });
+  child.stderr?.on("data", chunk => { output += String(chunk); });
+  for (let attempt = 0; attempt < 200; attempt += 1) {
+    if (output.includes("booted clean")) return;
+    if (child.exitCode !== null) throw new Error(output);
+    await delay(50);
+  }
+  throw new Error("Dashboard fixture failed to start: " + output);
+});
+
+test.afterAll(async () => {
+  if (child && child.exitCode === null && child.signalCode === null) {
+    const exited = once(child, "exit");
+    child.kill("SIGTERM");
+    await exited;
+  }
+});
+
+async function openRepoList(page: Page) {
+  await page.goto(baseUrl, { waitUntil: "domcontentloaded" });
+  await page.getByRole("button", { name: /^Repos \d+/ }).click();
+}
+
+async function openItem(page: Page, repo: string, kind: "prs" | "issues") {
+  await openRepoList(page);
+  const id = "fixture-" + repo;
+  await page.getByTestId("sidebar-repo-" + id).click({ position: { x: 8, y: 8 } });
+  await page.getByTestId("sidebar-subfolder-" + id + "-" + kind).click();
+  await page.getByTestId("sidebar-" + (kind === "prs" ? "pr-" + id + "-1" : "issue-" + id + "-2")).click();
+}
+
+test("browser distinguishes disabled, zero and unreadable security telemetry", async ({ page }) => {
+  await openItem(page, "disabled", "prs");
+  await expect(page.getByText("Security scanning is not fully enabled.")).toBeVisible();
+  await expect(page.getByText("Not enabled", { exact: true })).toHaveCount(2);
+  await expect(page.getByText("No GitHub security alerts reported.")).toHaveCount(0);
+  await openItem(page, "zero", "prs");
+  await expect(page.getByText("No GitHub security alerts reported.")).toBeVisible();
+  await expect(page.getByText("Not enabled", { exact: true })).toHaveCount(0);
+  await openItem(page, "forbidden", "prs");
+  await expect(page.getByText(/PR details endpoint failed with 502/)).toBeVisible();
+  await expect(page.getByText("No GitHub security alerts reported.")).toHaveCount(0);
+});
+
+for (const kind of ["issues", "prs"] as const) {
+  test("browser surfaces " + kind + " refresh failure after successful comment", async ({ page }) => {
+    await openItem(page, "zero", kind);
+    const input = page.getByPlaceholder(kind === "issues" ? /Write a markdown comment/ : /Type commentary here/);
+    await input.fill("Fixture comment");
+    await page.getByRole("button", { name: kind === "issues" ? "Comment" : "Post comment review", exact: true }).click();
+    await expect(page.getByText(kind === "issues" ? /Failed to refresh issue #2/ : /Failed to refresh pull request #1/)).toBeVisible();
+  });
+}
+
+test("project creation refuses empty and invalid topic names", async ({ page }) => {
+  await openRepoList(page);
+  const card = page.getByTestId("repo-card").filter({ hasText: "fixture/disabled" }).first();
+  await card.getByRole("button", { name: "Manage projects" }).click();
+  const dialog = page.getByTestId("project-assignment-dialog");
+  const input = dialog.getByTestId("project-assignment-create-input");
+  const submit = dialog.getByTestId("project-assignment-create-button");
+  await expect(submit).toBeDisabled();
+  await input.fill("  ");
+  await expect(submit).toBeDisabled();
+  await input.press("Enter");
+  await expect(dialog).toBeVisible();
+  await input.fill("!!!");
+  await submit.click();
+  await expect(dialog.getByRole("alert")).toContainText("Invalid GitHub topic");
+  await expect(dialog).toBeVisible();
+});

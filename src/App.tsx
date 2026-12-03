@@ -118,13 +118,13 @@ function DockviewIssueWrapper({ params, api }: IDockviewPanelProps<{ owner?: str
         try {
           const res = await fetch(`/api/github/repos/${params.owner}/${params.repoName}/issues/${params.number}`);
           if (!res.ok) {
-            return;
+            throw new Error(`Issue refresh failed with ${res.status}`);
           }
           const data = await res.json() as Issue;
           setIssue(data);
           api.updateParameters({ data });
         } catch (err) {
-          console.error("Failed to refresh issue summary", err);
+          setLoadError(`Failed to refresh issue #${params.number}: ${err instanceof Error ? err.message : String(err)}`);
         }
       }}
     />
@@ -215,13 +215,17 @@ function DockviewPRWrapper({ params, api }: IDockviewPanelProps<{ owner?: string
           return;
         }
 
-        const res = await fetch(`/api/github/repos/${params.owner}/${params.repoName}/prs/${params.number}`);
-        if (!res.ok) {
-          throw new Error(`PR refresh failed with ${res.status}`);
+        try {
+          const res = await fetch(`/api/github/repos/${params.owner}/${params.repoName}/prs/${params.number}`);
+          if (!res.ok) {
+            throw new Error(`PR refresh failed with ${res.status}`);
+          }
+          const data = await res.json() as PullRequest;
+          setPr(data);
+          api.updateParameters({ data });
+        } catch (err) {
+          setLoadError(`Failed to refresh pull request #${params.number}: ${err instanceof Error ? err.message : String(err)}`);
         }
-        const data = await res.json() as PullRequest;
-        setPr(data);
-        api.updateParameters({ data });
       }}
     />
   );
@@ -229,8 +233,6 @@ function DockviewPRWrapper({ params, api }: IDockviewPanelProps<{ owner?: string
 
 export default function App() {
   const dockviewApiRef = useRef<DockviewApi | null>(null);
-
-  // Navigation / Layout views
   const [activeView, setActiveView] = useState<"explorer" | "sync" | "settings">("explorer");
   const [sidebarOpen, setSidebarOpen] = useState(true);
 
@@ -242,8 +244,6 @@ export default function App() {
       setSidebarOpen(true);
     }
   };
-
-  // GitHub items list states
   const [repos, setRepos] = useState<Repo[]>([]);
   const reposRef = useRef<Repo[]>([]);
   const [projectTags, setProjectTags] = useState<ProjectTag[]>([]);
@@ -255,25 +255,13 @@ export default function App() {
   const [selectedProjectFilter, setSelectedProjectFilter] = useState<string>("all");
   const [activeRepoFullName, setActiveRepoFullName] = useState<string | null>(null);
   const [activeProjectDashboardId, setActiveProjectDashboardId] = useState<string | null>(null);
-
-  // Auth / verification states
   const [isTokenConfigured, setIsTokenConfigured] = useState(false);
   const [githubUser, setGithubUser] = useState<User | null>(null);
   const [rateLimit, setRateLimit] = useState<RateLimit>({ limit: 60, remaining: 60, reset: 0 });
-
-  // Sync actions terminal log items
   const [syncLogs, setSyncLogs] = useState<SyncLog[]>([]);
-
-  // Active workspace tabs
   const [activeTabId, setActiveTabId] = useState<string>("welcome");
-
-  // Multi-item details loading on demand
-
-  // Global actions loading block
   const [isSyncingGlobal, setIsSyncingGlobal] = useState(false);
   const [isCommandPaletteOpen, setIsCommandPaletteOpen] = useState(false);
-
-  // Keyboard shortcut listener for opening the command palette.
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
       if ((e.ctrlKey || e.metaKey) && e.key === "p") {
@@ -329,25 +317,18 @@ export default function App() {
 
   const bootstrapWorkspace = useCallback(async () => {
     try {
-      // 1) Verify API config settings
       const configRes = await fetch("/api/github/config");
       const config = await configRes.json();
       setIsTokenConfigured(config.configured);
       setGithubUser(config.user);
-
-      // 2) Load core repos list
       setIsInitialRepoLoadRunning(true);
       await fetchRepos();
       setIsInitialRepoLoadRunning(false);
-
-      // 3) Pull developer sync logs & limits
       await refreshSyncDiagnostics();
     } catch (err) {
       console.error("Workspace boot process error", err);
     }
   }, [fetchRepos, refreshSyncDiagnostics]);
-
-  // Perform force incremental GET syncing for a repo using Server-side ETags
   const handleForceSyncRepo = useCallback(async (owner: string, repoName: string) => {
     const fullName = `${owner}/${repoName}`;
     setIsSyncing((prev) => ({ ...prev, [fullName]: true }));
@@ -357,7 +338,6 @@ export default function App() {
       const data = await res.json();
       if (data.success) {
         setSyncTimestamps((prev) => ({ ...prev, [fullName]: data.lastSynced }));
-        // Reload list to populate cached changes
         await fetchRepos();
       }
     } catch (err) {
@@ -367,8 +347,6 @@ export default function App() {
       await refreshSyncDiagnostics();
     }
   }, [fetchRepos, refreshSyncDiagnostics]);
-
-  // Trigger full delta scan of workspace
   const handleGlobalSync = useCallback(async () => {
     setIsSyncingGlobal(true);
     try {
@@ -379,8 +357,6 @@ export default function App() {
       setIsSyncingGlobal(false);
     }
   }, [repos, handleForceSyncRepo]);
-
-  // OPEN standard editor tab
   const handleOpenTab = useCallback((
     id: string,
     type: Tab["type"],
@@ -401,8 +377,6 @@ export default function App() {
         if (type === "welcome") {
           targetComponent = id === "welcome" ? "welcome" : "explorer";
         }
-
-        // Find an existing editor panel as reference to group things in the editor tab group
         const panels = dockviewApiRef.current.panels;
         const existingPanel = panels[0];
 
@@ -530,8 +504,6 @@ export default function App() {
     await fetchRepos();
     await refreshSyncDiagnostics();
   }, [repos, fetchRepos, refreshSyncDiagnostics]);
-
-  // Metadata project tag assigning
   const handleAddProjectTag = useCallback((tagName: string, repoFullName: string) => {
     const repo = repos.find((item) => item.full_name === repoFullName);
     if (!repo) {
@@ -587,8 +559,6 @@ export default function App() {
       await refreshSyncDiagnostics();
     });
   }, [selectedProjectFilter, activeProjectDashboardId, runProjectMutation, fetchRepos, refreshSyncDiagnostics]);
-
-  // Init fetch: config verify, repos list, projects metadata and sync logs
   useEffect(() => {
     void bootstrapWorkspace();
   }, [bootstrapWorkspace]);
@@ -718,10 +688,10 @@ export default function App() {
           ))}
         </div>
       )}
-      
-      {/* 1. Main Workspace Body row */}
+
+
       <div className="flex-1 flex min-h-0 overflow-hidden">
-        {/* 1.1 Left Vertical VSCode Utility Activity Bar */}
+
         <VSCodeActivityBar
           activeView={activeView}
           setActiveView={handleToggleView}
@@ -729,7 +699,7 @@ export default function App() {
           sidebarOpen={sidebarOpen}
         />
 
-        {/* 1.2 VSCode Left Sidebar - Fixed size outside custom dockview grid */}
+
         {sidebarOpen && (
           <div className="w-[280px] shrink-0 border-r border-[#2d2d2d] bg-[#252526] h-full flex flex-col min-w-0">
             <VSCodeSidebar

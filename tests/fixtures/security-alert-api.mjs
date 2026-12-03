@@ -1,21 +1,68 @@
 const nativeFetch = globalThis.fetch;
+const browserFixture = process.env.DASHBOARD_BROWSER_FIXTURE === "1";
+const refreshFailures = new Set();
+const fixtureUser = { login: "fixture", avatar_url: "", html_url: "https://github.com/fixture" };
+function fixtureItem(repo, number, title, kind) {
+  return {
+    number, title, body: "Fixture item", state: "open",
+    user: fixtureUser, labels: [], comments: 0,
+    html_url: "https://github.com/fixture/" + repo + "/" + kind + "/" + number,
+    created_at: "2026-01-01T00:00:00Z", updated_at: "2026-01-01T00:00:00Z",
+    head: { sha: "0123456789abcdef", ref: "branch" }, base: { ref: "main", repo: { id: 12345, full_name: "fixture/" + repo } },
+    review_comments: 0,
+  };
+}
 globalThis.fetch = async (input, init) => {
   const url = new URL(input instanceof Request ? input.url : String(input));
   if (url.origin !== "https://api.github.com") {
     return nativeFetch(input, init);
   }
+  if (url.pathname === "/user") return Response.json(fixtureUser);
+  if (url.pathname === "/user/repos") {
+    const names = browserFixture ? ["empty", "disabled", "forbidden", "zero", "archived"] : ["empty", "recent", "archived"];
+    return Response.json(names.map((name, id) => ({
+      id: id + 1, name, full_name: "fixture/" + name,
+      archived: name === "archived", topics: [], updated_at: "2026-03-01T00:00:00Z",
+      html_url: "https://github.com/fixture/" + name, owner: fixtureUser,
+      description: "", language: "TypeScript", private: false, stargazers_count: 0, open_issues_count: 2
+    })));
+  }
+  if (url.pathname === "/graphql") {
+    const { query, variables } = JSON.parse(init.body);
+    if (query.includes("query BranchHeads")) {
+      if (variables.name === "html-error") return new Response("<html>Bad Gateway</html>", { status: 502 });
+      if (variables.name === "partial-error") return Response.json({ data: { repository: { refs: { nodes: [], pageInfo: { hasNextPage: false } } } }, errors: [{ message: "GraphQL failed" }] });
+      if (variables.name === "missing-data") return Response.json({});
+      if (variables.name === "archived") throw new Error("Archived repository should not be queried");
+      const nodes = variables.name === "empty" ? [] : [{
+        name: "main", target: { __typename: "Commit", oid: "123456789abcdef", committedDate: "2026-01-01T00:00:00Z" }
+      }];
+      return Response.json({ data: { repository: { refs: { nodes, pageInfo: { hasNextPage: false, endCursor: null } } } } });
+    }
+    if (query.includes("query PullRequestReviewThreads")) {
+      return Response.json({ data: { repository: { pullRequest: { reviewThreads: { nodes: [] } } } } });
+    }
+    throw new Error("Unexpected GraphQL query");
+  }
   const [, , owner, repo, ...parts] = url.pathname.split("/");
   if (owner !== "fixture") throw new Error("Unexpected GitHub owner");
   const path = parts.join("/");
   if (path === "pulls/1") {
-    return Response.json({
-      number: 1, title: "Security telemetry", body: "", state: "open",
-      user: { login: "fixture", avatar_url: "" },
-      html_url: "https://github.com/fixture/" + repo + "/pull/1",
-      created_at: "2026-01-01T00:00:00Z", updated_at: "2026-01-01T00:00:00Z",
-      head: { sha: "0123456789abcdef", ref: "branch" }, base: { ref: "main", repo: { id: 12345, full_name: "fixture/" + repo } },
-      review_comments: 0,
-    });
+    if (refreshFailures.has(repo + "/1")) return Response.json({ message: "Unavailable" }, { status: 503 });
+    return Response.json(fixtureItem(repo, 1, "Security telemetry", "pull"));
+  }
+  if (path === "pulls") return Response.json([fixtureItem(repo, 1, "Security telemetry", "pull")]);
+  if (path === "issues") return Response.json([fixtureItem(repo, 2, "Fixture issue", "issues")]);
+  if (path === "issues/2") {
+    if (refreshFailures.has(repo + "/2")) return Response.json({ message: "Unavailable" }, { status: 503 });
+    return Response.json(fixtureItem(repo, 2, "Fixture issue", "issues"));
+  }
+  if (/^issues\/[12]\/comments$/.test(path)) {
+    if (init?.method === "POST") {
+      refreshFailures.add(repo + "/" + path.split("/")[1]);
+      return Response.json({ id: 1, body: JSON.parse(init.body).body, user: fixtureUser, created_at: "2026-01-01T00:00:00Z" }, { status: 201 });
+    }
+    return Response.json([]);
   }
   if (path === "pulls/1/files") return Response.json([]);
   if (path === "commits/0123456789abcdef/check-suites") {
@@ -44,6 +91,12 @@ globalThis.fetch = async (input, init) => {
       return Response.json({ message: "API rate limit exceeded" }, { status: 403, headers: { "x-ratelimit-remaining": "0" } });
     case "secondary-limit":
       return Response.json({ message: "You have exceeded a secondary rate limit." }, { status: 403, headers: { "retry-after": "60" } });
+    case "non-json":
+      return new Response("<html>Bad Gateway</html>", { status: 502 });
+    case "network-error":
+      throw new TypeError("fetch failed");
+    case "malformed-array":
+      return Response.json({ message: "not an alert array" });
     case "unavailable":
       return Response.json({ message: "Service unavailable" }, { status: 503 });
     case "numeric-link":
