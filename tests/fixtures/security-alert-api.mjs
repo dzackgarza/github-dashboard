@@ -51,8 +51,24 @@ globalThis.fetch = async (input, init) => {
     if (refreshFailures.has(repo + "/1")) return Response.json({ message: "Unavailable" }, { status: 503 });
     return Response.json(fixtureItem(repo, 1, "Security telemetry", "pull"));
   }
-  if (path === "pulls") return Response.json([fixtureItem(repo, 1, "Security telemetry", "pull")]);
-  if (path === "issues") return Response.json([fixtureItem(repo, 2, "Fixture issue", "issues")]);
+  if (path === "pulls" || path === "issues") {
+    if (repo === "single-only") throw new Error("Single-item requests must not fetch lists");
+    if ((repo === "issue-sync-failure" && path === "issues") ||
+        (repo === "pr-sync-failure" && path === "pulls")) {
+      return Response.json({ message: "Unavailable" }, { status: 503 });
+    }
+    if (repo === "invalid-sync" && path === "pulls") return Response.json({ message: "not an array" });
+    if (repo === "sync-conditional") {
+      if (url.searchParams.get("per_page") !== "50") throw new Error("Sync and list cache must use the same page size");
+      const etag = '"' + path + '"';
+      if (new Headers(init.headers).get("If-None-Match") === etag) {
+        return new Response(null, { status: 304 });
+      }
+      return Response.json([fixtureItem(repo, path === "pulls" ? 1 : 2, "Conditional item", path)], { headers: { etag } });
+    }
+    return Response.json([fixtureItem(repo, path === "pulls" ? 1 : 2,
+      path === "pulls" ? "Security telemetry" : "Fixture issue", path === "pulls" ? "pull" : "issues")]);
+  }
   if (path === "issues/2") {
     if (refreshFailures.has(repo + "/2")) return Response.json({ message: "Unavailable" }, { status: 503 });
     return Response.json(fixtureItem(repo, 2, "Fixture issue", "issues"));

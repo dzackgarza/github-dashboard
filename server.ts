@@ -821,27 +821,39 @@ app.post("/api/github/repos/:owner/:repo/sync", asyncHandler(async (req, res) =>
   const cacheKeyIssues = `issues-${fullName}`;
   const cacheKeyPrs = `prs-${fullName}`;
 
-  syncTimestamps[fullName] = new Date().toISOString();
+  const issueRes = await githubFetch<IssueFromApi[]>(`/repos/${fullName}/issues?state=open&per_page=50`, cacheKeyIssues);
+  const prsRes = await githubFetch<PRFromApi[]>(`/repos/${fullName}/pulls?state=open&per_page=50`, cacheKeyPrs);
 
-  const issueRes = await githubFetch<IssueFromApi[]>(`/repos/${fullName}/issues?state=open&per_page=30`, cacheKeyIssues);
+  if (issueRes.status !== 200 && issueRes.status !== 304) {
+    return res.status(issueRes.status).json({ error: `GitHub issues sync failed with status ${issueRes.status}.` });
+  }
+  if (prsRes.status !== 200 && prsRes.status !== 304) {
+    return res.status(prsRes.status).json({ error: `GitHub pull requests sync failed with status ${prsRes.status}.` });
+  }
 
-  if (issueRes.status === 200 && issueRes.data) {
-    const issues = requireArray<IssueFromApi>(issueRes.data, "GitHub issue list must be an array.");
+  const issues = requireArray<IssueFromApi>(
+    issueRes.status === 304 ? serverRepoCache[cacheKeyIssues]?.data : issueRes.data,
+    "GitHub issue list must be an array."
+  );
+  const prs = requireArray<PRFromApi>(
+    prsRes.status === 304 ? serverRepoCache[cacheKeyPrs]?.data : prsRes.data,
+    "GitHub PR list must be an array."
+  );
+
+  if (issueRes.status === 200) {
     cacheCommit(cacheKeyIssues, issues, issueRes.headers);
-    addLog(fullName, "SUCCESS", `Sync detected updates on issues repository tree. Saved and cached.`);
-  } else if (issueRes.status === 304) {
-    addLog(fullName, "304_HIT", "Issues delta check: returned 304 Not Modified. Rate cost saved.");
+    addLog(fullName, "SUCCESS", "Synchronized issues.");
+  } else {
+    addLog(fullName, "304_HIT", "Issues delta check: returned 304 Not Modified.");
   }
-
-  const prsRes = await githubFetch<PRFromApi[]>(`/repos/${fullName}/pulls?state=open&per_page=30`, cacheKeyPrs);
-
-  if (prsRes.status === 200 && prsRes.data) {
-    const prs = requireArray<PRFromApi>(prsRes.data, "GitHub PR list must be an array.");
+  if (prsRes.status === 200) {
     cacheCommit(cacheKeyPrs, prs, prsRes.headers);
-    addLog(fullName, "SUCCESS", "Sync detected updates on pull requests repository tree. Saved.");
-  } else if (prsRes.status === 304) {
-    addLog(fullName, "304_HIT", "Pull requests delta check: returned 304 Not Modified. Sync efficiency 100%.");
+    addLog(fullName, "SUCCESS", "Synchronized pull requests.");
+  } else {
+    addLog(fullName, "304_HIT", "Pull requests delta check: returned 304 Not Modified.");
   }
+
+  syncTimestamps[fullName] = new Date().toISOString();
 
   return res.json({
     success: true,

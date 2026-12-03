@@ -127,3 +127,54 @@ describe("workspace index and GitHub GraphQL boundary", () => {
     expect(body.error).toContain(message);
   });
 });
+
+describe("repository sync and single-item HTTP boundaries", () => {
+  it("updates the repository index timestamp on successive successful 200 responses", async () => {
+    const first = await fetch(baseUrl + "/api/github/repos");
+    expect(first.status).toBe(200);
+    const a = await first.json() as { syncTimestamps: Record<string, string> };
+    await delay(10);
+    const second = await fetch(baseUrl + "/api/github/repos");
+    expect(second.status).toBe(200);
+    const b = await second.json() as { syncTimestamps: Record<string, string> };
+    expect(Date.parse(b.syncTimestamps["fixture/recent"])).toBeGreaterThan(Date.parse(a.syncTimestamps["fixture/recent"]));
+  });
+
+  it.each([["issues", 2], ["prs", 1]])("loads %s directly without fetching the list", async (kind, number) => {
+    const response = await fetch(baseUrl + "/api/github/repos/fixture/single-only/" + kind + "/" + number);
+    expect(response.status).toBe(200);
+    const body = await response.json() as { number: number };
+    expect(body.number).toBe(number);
+  });
+
+  it.each(["issue-sync-failure", "pr-sync-failure", "invalid-sync"])("rejects incomplete synchronization for %s", async repo => {
+    const response = await fetch(baseUrl + "/api/github/repos/fixture/" + repo + "/sync", { method: "POST" });
+    expect(response.ok).toBe(false);
+    const body = await response.json() as { success?: boolean; lastSynced?: string };
+    expect(body.success).toBeUndefined();
+    expect(body.lastSynced).toBeUndefined();
+    const index = await fetch(baseUrl + "/api/github/repos");
+    const data = await index.json() as { syncTimestamps: Record<string, string> };
+    expect(data.syncTimestamps["fixture/" + repo]).toBeUndefined();
+  });
+
+  it("uses the same conditional cache for sync and list routes, and advances successful sync time", async () => {
+    const root = baseUrl + "/api/github/repos/fixture/sync-conditional";
+    const first = await fetch(root + "/sync", { method: "POST" });
+    expect(first.status).toBe(200);
+    const a = await first.json() as { success: boolean; lastSynced: string };
+    expect(a.success).toBe(true);
+    for (const kind of ["issues", "prs"]) {
+      const list = await fetch(root + "/" + kind);
+      expect(list.status).toBe(200);
+      const body = await list.json() as { number: number }[];
+      expect(body.map(item => item.number)).toEqual([kind === "issues" ? 2 : 1]);
+    }
+    await delay(10);
+    const second = await fetch(root + "/sync", { method: "POST" });
+    expect(second.status).toBe(200);
+    const b = await second.json() as { success: boolean; lastSynced: string };
+    expect(b.success).toBe(true);
+    expect(Date.parse(b.lastSynced)).toBeGreaterThan(Date.parse(a.lastSynced));
+  });
+});
