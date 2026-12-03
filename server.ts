@@ -41,9 +41,8 @@ const GITHUB_TOKEN = requireEnvVar("GITHUB_TOKEN");
 const app = express();
 app.use(express.json());
 
-// Express 4 does not forward rejected promises from async route handlers to the
-// error middleware. This wrapper bridges that gap: it invokes the async handler and
-// routes any rejection to next(), so a single terminal error handler can respond.
+
+
 function asyncHandler(handler: (req: Request, res: Response) => Promise<unknown>): RequestHandler {
   return (req, res, next) => void handler(req, res).catch(next);
 }
@@ -115,7 +114,7 @@ interface PRFromApi {
   comments: number;
   labels: LabelFromApi[];
   review_comments: number;
-  base: { ref: string };
+  base: { ref: string; repo: { id: number; full_name: string } };
   head: { sha: string; ref: string };
 }
 
@@ -493,9 +492,9 @@ async function fetchBranchHeadCommits(fullName: string): Promise<BranchHeadCommi
 }
 
 function latestCommitTimestamp(branches: BranchHeadCommit[], fullName: string): string {
-  // An active (non-archived) repository always exposes at least its default branch head.
-  // A zero-branch active repo is an empty, never-pushed repository; treat it as a loud
-  // invariant violation rather than leaking a nullable timestamp into the workspace sort.
+
+
+
   assert(branches.length > 0, `Active repository ${fullName} reported zero branch heads.`);
 
   const timestamps = branches.map((branch) => {
@@ -510,9 +509,8 @@ function activeRepositoriesFromApi(repos: RepositoryFromApi[]): RepositoryFromAp
   return repos.filter((repo) => !repo.archived);
 }
 
-// Resolves the active repository list backing a topic mutation. Callers must first
-// confirm the response is a 304 (served from cache) or a 200 carrying data; this helper
-// asserts that contract loudly rather than tolerating a missing cache.
+
+
 function resolveReposForTopicMutation(
   reposResponse: { data: RepositoryFromApi[] | undefined; status: number; headers: Headers }
 ): RepositoryFromApi[] {
@@ -557,8 +555,7 @@ function requireRepoFullName(value: unknown): string {
   return value;
 }
 
-// Validates a positive-integer route segment without throwing, so routes can map an
-// invalid segment to a typed 400 response instead of catching a control-flow exception.
+
 function parseOptionalRouteNumber(raw: string): number | undefined {
   const parsed = Number(raw);
   return Number.isInteger(parsed) && parsed > 0 ? parsed : void 0;
@@ -591,9 +588,7 @@ function updateCachedRepoTopics(fullName: string, topics: string[]): void {
   return void 0;
 }
 
-// Check GITHUB_TOKEN configuration
 
-// --- MVP control-plane helpers (GraphQL active-work + local checkout scan) ---
 async function githubGraphQL<T>(query: string, variables: Record<string, unknown>): Promise<T> {
   const response = await fetch("https://api.github.com/graphql", {
     method: "POST",
@@ -769,7 +764,6 @@ function summarizeLocalForClassification(checkout: LocalCheckoutStatus | null) {
   };
 }
 
-// Check GITHUB_TOKEN configuration
 app.get("/api/github/config", asyncHandler(async (_req, res) => {
   const { data, status } = await githubFetch<GithubUser>("/user");
 
@@ -1130,18 +1124,12 @@ app.post("/api/github/repos/:owner/:repo/prs/:number/review-threads/resolve", as
   });
 }));
 
-// A GitHub fetch is usable when it returned 200 and carries a defined body. Narrowing
-// `data` to non-undefined here keeps the response-detail route flat instead of repeating
-// the status/body guard per upstream call.
+
+
 function fetchSucceeded<T>(result: { data: T | undefined; status: number }): result is { data: T; status: number } {
   return result.status === 200 && result.data !== undefined;
 }
 
-// Per-class security telemetry state. A class is `configured` only when GitHub returned
-// the alert list (200). A repo that has the feature turned off answers 403/404, which is a
-// distinct domain fact ("not configured") that must be surfaced rather than conflated with
-// "zero alerts". Genuine transport/server failures are NOT represented here — they propagate
-// as a 502 from loadPrCiStatus.
 type SecurityClassState =
   | { configured: true; open: number }
   | { configured: false };
@@ -1153,21 +1141,59 @@ interface SecurityAlertsSummary {
   totalOpen: number;
 }
 
-// Classifies one security-alert endpoint response.
-//   200            -> configured, with the open alert count
-//   403 / 404      -> feature not configured on the repo (a domain fact, not an error)
-//   anything else  -> genuine telemetry failure -> undefined (caller fails loud with 502)
-function classifySecurityEndpoint(
-  result: { data: unknown[] | undefined; status: number },
-  message: string
-): SecurityClassState | undefined {
-  if (result.status === 200 && result.data !== undefined) {
-    return { configured: true, open: requireArray<unknown>(result.data, message).length };
+function explicitlyDisabled(result: { data: unknown; status: number; headers: Headers }, message: string): boolean {
+  return (result.status === 403 || result.status === 404)
+    && result.headers.get("x-ratelimit-remaining") !== "0"
+    && !result.headers.has("retry-after")
+    && isRecord(result.data)
+    && result.data.message === message;
+}
+
+function nextSecurityPage(link: string | null, endpoint: URL, numericPath: string): URL | null | undefined {
+  if (link === null) return null;
+  let next: URL | null = null;
+  for (const entry of link.split(",")) {
+    const match = /^<([^>]+)>;\s*rel="(next|prev|first|last)"$/.exec(entry.trim());
+    if (!match) return undefined;
+    if (match[2] !== "next") continue;
+    if (next !== null || !URL.canParse(match[1])) return undefined;
+    const candidate = new URL(match[1]);
+    if (candidate.origin !== endpoint.origin
+      || (candidate.pathname !== endpoint.pathname && candidate.pathname !== numericPath)
+      || candidate.username || candidate.password || candidate.hash
+      || candidate.searchParams.getAll("state").length !== 1
+      || candidate.searchParams.get("state") !== "open"
+      || [...candidate.searchParams.keys()].some(key => !["state", "per_page", "page", "after", "before"].includes(key))) {
+      return undefined;
+    }
+    candidate.pathname = endpoint.pathname;
+    candidate.searchParams.sort();
+    next = candidate;
   }
-  if (result.status === 403 || result.status === 404) {
-    return { configured: false };
+  return next;
+}
+
+async function loadSecurityAlerts(fullName: string, repoId: number, scanner: string, disabledMessage: string): Promise<SecurityClassState | undefined> {
+  const endpoint = new URL(`https://api.github.com/repos/${fullName}/${scanner}/alerts?state=open&per_page=100`);
+  endpoint.searchParams.sort();
+  const numericPath = `/repositories/${repoId}/${scanner}/alerts`;
+  let page: URL | null = endpoint;
+  const visited = new Set<string>();
+  let open = 0;
+  while (page !== null) {
+    if (visited.has(page.href)) return undefined;
+    visited.add(page.href);
+    const response = await githubFetch<unknown>(page.pathname + page.search);
+    if (visited.size === 1 && explicitlyDisabled(response, disabledMessage)) {
+      return { configured: false };
+    }
+    if (response.status !== 200 || !Array.isArray(response.data)) return undefined;
+    open += response.data.length;
+    const next = nextSecurityPage(response.headers.get("link"), endpoint, numericPath);
+    if (next === undefined) return undefined;
+    page = next;
   }
-  return void 0;
+  return { configured: true, open };
 }
 
 function openCount(state: SecurityClassState): number {
@@ -1193,28 +1219,16 @@ function summarizeCheckSuites(checkSuites: CheckSuite[]): Pick<PrCiStatus, "stat
   return { state, runs };
 }
 
-// Fetches the four security/check-suite endpoints behind a PR's CI panel and assembles the
-// CI status. Returns undefined only on a genuine telemetry failure (check-suites not 200, or
-// a security endpoint failing with a status other than 200/403/404) so the route fails loud
-// with a 502. A 403/404 from a security endpoint is normal "feature not configured" and is
-// preserved in the per-class summary, not treated as an error.
-async function loadPrCiStatus(fullName: string, headSha: string): Promise<PrCiStatus | undefined> {
-  const [dependabotRes, codeScanningRes, secretScanningRes, checksRes] = await Promise.all([
-    githubFetch<unknown[]>(`/repos/${fullName}/dependabot/alerts?state=open&per_page=100`),
-    githubFetch<unknown[]>(`/repos/${fullName}/code-scanning/alerts?state=open&per_page=100`),
-    githubFetch<unknown[]>(`/repos/${fullName}/secret-scanning/alerts?state=open&per_page=100`),
+async function loadPrCiStatus(fullName: string, repoId: number, headSha: string): Promise<PrCiStatus | undefined> {
+  const [dependabot, codeScanning, secretScanning, checksRes] = await Promise.all([
+    loadSecurityAlerts(fullName, repoId, "dependabot", "Dependabot alerts are disabled for this repository."),
+    loadSecurityAlerts(fullName, repoId, "code-scanning", "Code scanning is not enabled for this repository."),
+    loadSecurityAlerts(fullName, repoId, "secret-scanning", "Secret scanning is disabled on this repository."),
     githubFetch<CheckSuitesResponse>(`/repos/${fullName}/commits/${headSha}/check-suites`)
   ]);
 
-  if (!fetchSucceeded(checksRes)) {
-    return void 0;
-  }
-
-  const dependabot = classifySecurityEndpoint(dependabotRes, "Dependabot security alerts response must be an array.");
-  const codeScanning = classifySecurityEndpoint(codeScanningRes, "Code scanning alerts response must be an array.");
-  const secretScanning = classifySecurityEndpoint(secretScanningRes, "Secret scanning alerts response must be an array.");
-  if (dependabot === undefined || codeScanning === undefined || secretScanning === undefined) {
-    return void 0;
+  if (!fetchSucceeded(checksRes) || dependabot === undefined || codeScanning === undefined || secretScanning === undefined) {
+    return undefined;
   }
 
   return {
@@ -1228,8 +1242,7 @@ async function loadPrCiStatus(fullName: string, headSha: string): Promise<PrCiSt
   };
 }
 
-// Assembles the PR detail payload from the validated PR record, file diff, and CI status.
-// Keeping the object construction here keeps the route handler flat.
+
 function buildPrDetailPayload(prNumber: number, pr: PRFromApi, prFiles: DiffFileFromApi[], ciStatus: PrCiStatus) {
   const diff = prFiles.map((file) => ({
     file: file.filename,
@@ -1279,7 +1292,12 @@ app.get("/api/github/repos/:owner/:repo/prs/:number/details", asyncHandler(async
   const headSha = prDetailsRes.data.head?.sha;
   assert(typeof headSha === "string" && headSha.length > 0, "GitHub pull request response must include head.sha.");
 
-  const ciStatus = await loadPrCiStatus(fullName, headSha);
+  const baseRepo = prDetailsRes.data.base.repo;
+  if (!baseRepo || !Number.isSafeInteger(baseRepo.id) || baseRepo.id <= 0
+    || typeof baseRepo.full_name !== "string" || baseRepo.full_name.toLowerCase() !== fullName.toLowerCase()) {
+    return res.status(502).json({ error: "GitHub PR detail request failed due to unavailable check or security endpoints." });
+  }
+  const ciStatus = await loadPrCiStatus(fullName, baseRepo.id, headSha);
   if (ciStatus === undefined) {
     addLog(fullName, "ERROR", `GitHub security or check suite lookup failed for #${number}.`);
     return res.status(502).json({ error: "GitHub PR detail request failed due to unavailable check or security endpoints." });
@@ -1373,7 +1391,6 @@ app.get("/api/github/sync-logs", (_req, res) => {
   return res.json(syncLogs);
 });
 
-// --- MVP control-plane endpoints ---
 app.get("/api/local/checkouts", (req, res) => {
   try {
     return res.json(getLocalCheckoutInventory());
@@ -1515,10 +1532,9 @@ app.get("/api/github/repos/:owner/:repo/active-work", asyncHandler(async (req, r
   }
 }));
 
-// Terminal error handler. Async routes are wrapped in asyncHandler, which forwards any
-// rejection here via next(err). This is the single 500 responder; per-route catch-to-500
-// blocks were removed so failures surface through one boundary instead of being
-// swallowed or double-handled.
+
+
+
 app.use((err: unknown, _req: Request, res: Response, _next: NextFunction) => {
   const message = err instanceof Error ? err.message : String(err);
   addLog("Server", "ERROR", `Unhandled request failure: ${message}`);

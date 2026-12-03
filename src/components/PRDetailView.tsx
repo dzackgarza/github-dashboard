@@ -3,7 +3,6 @@ import {
   ExternalLink,
   MessageSquare,
   FileCode,
-  ShieldAlert,
   Clock,
   CheckCircle,
   XCircle,
@@ -12,7 +11,6 @@ import {
   Calendar,
   Compass,
   ArrowRight,
-  CheckCircle2,
   Activity,
   History,
   Workflow,
@@ -20,8 +18,9 @@ import {
   ShieldCheck
 } from "lucide-react";
 import { Group as PanelGroup, Panel, Separator as PanelResizeHandle } from "react-resizable-panels";
-import { PullRequest, DiffFile, Comment, SecurityAlerts } from "../types";
+import { PullRequest, DiffFile, Comment } from "../types";
 import MarkdownViewer from "./MarkdownViewer";
+import SecurityAlertsPanel from "./SecurityAlertsPanel";
 import { useWorkspace } from "../context/WorkspaceContext";
 import { WorkspaceBreadcrumbs } from "./WorkspacePrimitives";
 
@@ -60,15 +59,12 @@ export default function PRDetailView({
   const { openRepo, openProject, openRepositoryExplorer, projectTags } = useWorkspace();
   const repoProjects = projectTags.filter((project) => project.repos.includes(fullName));
 
-  // Tabs: "conversation", "diff"
   const [activeSubTab, setActiveSubTab] = useState<"conversation" | "diff">("conversation");
 
-  // Load detailed pull request (with files diff and CI statuses)
   const [prDetail, setPrDetail] = useState<PullRequest | null>(null);
-  const [loading, setLoading] = useState(false);
+  const [loading, setLoading] = useState(true);
   const [prDetailError, setPrDetailError] = useState<string | null>(null);
 
-  // Comments state
   const [comments, setComments] = useState<Comment[]>([]);
   const [loadingComments, setLoadingComments] = useState(false);
   const [commentsError, setCommentsError] = useState<string | null>(null);
@@ -81,14 +77,14 @@ export default function PRDetailView({
   const [resolvingThreadId, setResolvingThreadId] = useState<string | null>(null);
   const [reviewThreadsError, setReviewThreadsError] = useState<string | null>(null);
 
-  // File diff selection
   const [selectedDiffFile, setSelectedDiffFile] = useState<DiffFile | null>(null);
 
-  // CI Workflow run detail expansion
   const [expandedCIRunIndex, setExpandedCIRunIndex] = useState<number | null>(null);
 
   const fetchPRDetails = useCallback(async () => {
     setLoading(true);
+    setPrDetail(null);
+    setSelectedDiffFile(null);
     setPrDetailError(null);
     try {
       const res = await fetch(`/api/github/repos/${owner}/${repoName}/prs/${pr.number}/details`);
@@ -96,6 +92,7 @@ export default function PRDetailView({
         throw new Error(`PR details endpoint failed with ${res.status}`);
       }
       const data = await res.json();
+      if (!data.ci_status?.security_alerts) throw new Error("PR details response did not contain security telemetry.");
       setPrDetail(data);
       if (data.diff && data.diff.length > 0) {
         setSelectedDiffFile(data.diff[0]);
@@ -200,17 +197,8 @@ export default function PRDetailView({
   };
 
   const fileDiffs = prDetail?.diff || [];
-  const ciStatus = prDetail?.ci_status || {
-    state: "pending",
-    runs: [],
-    unresolved_threads_count: 0,
-    security_alerts: {
-      dependabot: { configured: false },
-      codeScanning: { configured: false },
-      secretScanning: { configured: false },
-      totalOpen: 0
-    } satisfies SecurityAlerts
-  };
+  const ciStatus = prDetail?.ci_status;
+  const ciState = ciStatus?.state ?? "pending";
   const closingIssues = prDetail?.closing_issues || [];
   const qcHealth = prDetail?.qc_health || null;
 
@@ -245,7 +233,7 @@ export default function PRDetailView({
 
   return (
     <div className="flex-1 flex flex-col bg-[#1e1e1e] text-[#cccccc] font-sans h-full select-text min-h-0">
-      {/* 1. Header Information Bar */}
+
       <div className="p-4 border-b border-[#3e3e3e] shrink-0 bg-[#252526] select-none">
         <div className="flex items-start justify-between gap-4">
           <div className="min-w-0">
@@ -288,25 +276,24 @@ export default function PRDetailView({
             })}
           </span>
 
-          {/* Quick CI status inline indicator */}
           <div
             className={`flex items-center gap-1 px-2.5 py-0.5 rounded border text-[11px] font-mono font-bold leading-tight ${
-              ciStatus.state === "success"
+              ciState === "success"
                 ? "bg-emerald-950/40 text-emerald-400 border-emerald-900"
-                : ciStatus.state === "failure"
+                : ciState === "failure"
                 ? "bg-red-950/40 text-red-400 border-red-900"
                 : "bg-amber-950/40 text-amber-400 border-amber-900"
             }`}
             title="Continuous Integration status summary"
           >
-            {ciStatus.state === "success" ? (
+            {ciState === "success" ? (
               <CheckCircle size={11} className="text-emerald-400" />
-            ) : ciStatus.state === "failure" ? (
+            ) : ciState === "failure" ? (
               <XCircle size={11} className="text-red-400" />
             ) : (
               <Clock size={11} className="animate-spin text-amber-400" />
             )}
-            <span>CI Status: {ciStatus.state.toUpperCase()}</span>
+            <span>CI Status: {ciState.toUpperCase()}</span>
           </div>
           {repoProjects.map((project) => (
             <button
@@ -325,7 +312,6 @@ export default function PRDetailView({
           ))}
         </div>
 
-        {/* Workspace Tab navigation bar */}
         <div className="flex border-t border-[#3e3e3e]/50 mt-3 pt-3 gap-2 text-xs font-mono select-none">
           <button
             onClick={() => setActiveSubTab("conversation")}
@@ -353,21 +339,21 @@ export default function PRDetailView({
           <Loader2 className="animate-spin text-[#007acc]" size={32} />
           <div className="text-xs text-gray-500 font-mono">Unpacking pull request differential tree...</div>
         </div>
-      ) : prDetailError ? (
+      ) : prDetailError || !ciStatus ? (
         <div className="flex-1 flex items-center justify-center px-6 text-center text-xs text-red-400">
-          {prDetailError}
+          {prDetailError ?? "Pull request security telemetry is unavailable."}
         </div>
       ) : (
         <PanelGroup orientation="horizontal" className="flex-1 min-h-0 flex overflow-hidden">
           <Panel defaultSize="75%" minSize="15%" className="flex flex-col min-h-0 min-w-0 overflow-hidden">
-            {/* LEFT CONTENT AREA: TAB 1 Conversation OR TAB 2 Diff */}
+
             <div
               className="flex-1 flex flex-col min-h-0 min-w-0 overflow-y-auto overflow-x-hidden"
               data-testid="pr-detail-main-panel"
             >
             {activeSubTab === "conversation" ? (
               <div className="flex-1 overflow-y-auto p-5 space-y-5 custom-scrollbar bg-[#18181a]">
-                {/* Main description of original post */}
+
                 <div className="border border-gray-800/80 rounded bg-[#232325] overflow-hidden shadow-sm">
                   <div className="bg-[#2d2d30] px-4 py-2 border-b border-gray-800 flex items-center justify-between text-xs select-none">
                     <div className="flex items-center gap-2">
@@ -385,7 +371,6 @@ export default function PRDetailView({
                   </div>
                 </div>
 
-                {/* Pull request tags labels */}
                 {pr.labels && pr.labels.length > 0 && (
                   <div className="flex flex-wrap items-center gap-1.5 py-1 px-1 border-b border-gray-850 pb-3">
                     <span className="text-[10px] font-mono text-gray-500 font-semibold uppercase pr-2 select-none">Labels Assigned:</span>
@@ -405,7 +390,6 @@ export default function PRDetailView({
                   </div>
                 )}
 
-                {/* Timeline separation layout */}
                 <div className="relative flex items-center justify-center py-2 select-none">
                   <div className="absolute inset-0 flex items-center">
                     <div className="w-full border-t border-gray-850" />
@@ -416,7 +400,6 @@ export default function PRDetailView({
                   </span>
                 </div>
 
-                {/* Timeline comments list */}
                 {commentsError && (
                   <div className="mb-4 text-xs text-red-400 border border-red-900/60 rounded px-3 py-2">
                     {commentsError}
@@ -459,7 +442,6 @@ export default function PRDetailView({
                   </div>
                 )}
 
-                {/* Add new message block */}
                 <div className="border border-gray-800 rounded-md bg-[#252526] p-4 space-y-3.5 shadow mt-6">
                   <h3 className="text-xs font-mono font-bold text-white uppercase tracking-wider select-none">Add review comments</h3>
                   {postCommentError && (
@@ -488,9 +470,9 @@ export default function PRDetailView({
                 </div>
               </div>
             ) : (
-              /* TAB 2: DIFF AND FILES PANEL */
+
               <div className="flex-1 flex min-h-0 min-w-0 overflow-hidden">
-                {/* Left panel inside tab: Files */}
+
                 <div className="w-56 border-r border-[#2b2b2b] overflow-y-auto bg-[#1a1a1c] p-2 flex flex-col gap-1 shrink-0 select-none scrollbar-thin">
                   <div className="text-[9.5px] font-bold font-mono tracking-wider text-gray-500 uppercase px-2 py-1 flex items-center gap-1 leading-none pb-1.5">
                     <Compass size={11} className="text-gray-500" />
@@ -522,7 +504,6 @@ export default function PRDetailView({
                   )}
                 </div>
 
-                {/* Right code output panel */}
                 <div className="flex-1 flex flex-col min-w-0 bg-[#161616] overflow-hidden">
                   {selectedDiffFile ? (
                     <div className="flex-1 flex flex-col min-h-0">
@@ -564,7 +545,6 @@ export default function PRDetailView({
             className="w-[4px] bg-[#1a1a1c]/80 hover:bg-[#007acc] active:bg-[#007acc] transition-colors cursor-col-resize select-none shrink-0"
           />
 
-          {/* PERSISTENT RIGHT SIDEBAR: CI WORKFLOWS RUNS, OUTSTANDING SECURITY AUDITS, UNRESOLVED THREAD TRACKER */}
           <Panel defaultSize="25%" minSize="15%" maxSize="80%" className="flex flex-col min-h-0 min-w-0 overflow-hidden">
             <div
               className="flex-1 bg-[#252526] border-l border-[#3e3e3e] flex flex-col justify-between select-none overflow-y-auto custom-scrollbar p-5 space-y-5 min-w-0"
@@ -615,7 +595,6 @@ export default function PRDetailView({
                   </div>
                 </div>
 
-                {/* Sidebar Header Section 1: Merge branches pointer details */}
                 <div className="space-y-2 pb-3.5 border-b border-[#3e3e3e]">
                   <span className="text-[10px] font-mono font-bold tracking-wider text-gray-500 uppercase block">
                     Integration References
@@ -631,7 +610,6 @@ export default function PRDetailView({
                   </div>
                 </div>
 
-                {/* Sidebar Section 2: Continuous Integration Workflow runs */}
                 <div className="space-y-2.5 pb-3.5 border-b border-[#3e3e3e]">
                   <div className="flex items-center justify-between pr-1">
                     <span className="text-[10px] font-mono font-bold tracking-wider text-gray-400 uppercase flex items-center gap-1.5">
@@ -675,13 +653,12 @@ export default function PRDetailView({
                               </span>
                             </div>
 
-                            {/* Collapsible terminal steps log readout */}
                             {isExpanded && (
                               <div className="p-2 border-t border-gray-900 bg-black text-[10px] font-mono text-emerald-400 leading-normal select-text max-h-40 overflow-y-auto whitespace-pre-wrap">
                                 <div className="text-[9px] text-[#007acc] border-b border-gray-900 pb-1 mb-1 font-bold">
                                   TERMINAL SNAPSHOT ({run.elapsed}):
                                 </div>
-                                {run.logs || "[INFO] Run build initialized correctly.\n[INFO] Tests passed cleanly in container."}
+                                {run.logs ?? "Workflow logs not loaded."}
                               </div>
                             )}
                           </div>
@@ -691,54 +668,8 @@ export default function PRDetailView({
                   </div>
                 </div>
 
-                {/* Sidebar Section 3: Security vulnerability scanner diagnostics */}
-                <div className="space-y-2 pb-3.5 border-b border-[#3e3e3e]">
-                  <span className="text-[10px] font-mono font-bold tracking-wider text-gray-500 uppercase flex items-center gap-1.5">
-                    <ShieldAlert size={12} className="text-red-500" />
-                    <span>Security Alerts</span>
-                  </span>
+                <SecurityAlertsPanel alerts={ciStatus.security_alerts} />
 
-                  {ciStatus.security_alerts.totalOpen > 0 ? (
-                    <div className="p-2.5 bg-red-950/20 border border-red-900/60 rounded text-[11px] leading-snug text-red-300 space-y-1">
-                      <div className="font-bold flex items-center gap-1">
-                        <AlertTriangle size={11} className="text-red-400" />
-                        <span>{ciStatus.security_alerts.totalOpen} security alerts</span>
-                      </div>
-                      <p className="text-gray-400">
-                        Review the repository security alerts in GitHub.
-                      </p>
-                    </div>
-                  ) : (
-                    <div className="bg-[#1b1b1c] p-2.5 rounded border border-[#3e3e3e]/40 text-center text-[10px] text-gray-500 font-mono">
-                      <CheckCircle2 size={16} className="mx-auto text-emerald-500 mb-1" />
-                      No GitHub security alerts reported.
-                    </div>
-                  )}
-
-                  {/* Per-class state: a configured scanner shows its open count; an
-                      unconfigured one shows a visible "Not enabled" prompt so the user
-                      knows to turn it on, never silently conflated with zero alerts. */}
-                  <ul className="space-y-1 text-[10px] text-gray-300">
-                    {([
-                      { label: "Dependabot alerts", state: ciStatus.security_alerts.dependabot },
-                      { label: "Code scanning alerts", state: ciStatus.security_alerts.codeScanning },
-                      { label: "Secret scanning alerts", state: ciStatus.security_alerts.secretScanning }
-                    ]).map(({ label, state }) => (
-                      <li key={label} className="flex items-center justify-between gap-2">
-                        <span className="text-gray-400">{label}</span>
-                        {state.configured ? (
-                          <span className="font-mono text-gray-200">{state.open}</span>
-                        ) : (
-                          <span className="font-mono text-amber-400" title="Enable this scanner in the repository settings.">
-                            Not enabled
-                          </span>
-                        )}
-                      </li>
-                    ))}
-                  </ul>
-                </div>
-
-                {/* Sidebar Section 4: Resolution discussions checklists */}
                 <div className="space-y-2">
                   <span className="text-[10px] font-mono font-bold tracking-wider text-gray-500 uppercase flex items-center gap-1.5">
                     <Activity size={12} className="text-purple-400" />
@@ -816,7 +747,6 @@ export default function PRDetailView({
                 </div>
               </div>
 
-              {/* Sidebar bottom indicator */}
               <div className="text-[9.5px] font-mono text-gray-600 flex justify-between border-t border-[#3e3e3e]/40 pt-3 select-none">
                 <span>GitHub PR data</span>
                 <span>{ciStatus.state}</span>

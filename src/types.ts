@@ -67,9 +67,6 @@ export interface CIRun {
   logs?: string;
 }
 
-// Per-class security telemetry. `configured: false` means the repo has that scanning
-// feature turned off (GitHub answered 403/404); it is distinct from a configured class
-// reporting zero open alerts.
 export type SecurityClassState =
   | { configured: true; open: number }
   | { configured: false };
@@ -230,7 +227,7 @@ export interface RateLimit {
 }
 
 export interface Tab {
-  id: string; // e.g. "issue-facebook/react-101" or "pr-vitejs/vite-350" or "welcome" or "settings"
+  id: string;
   type: "welcome" | "issue" | "pr" | "settings";
   title: string;
   repoOwner?: string;
