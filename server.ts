@@ -1129,7 +1129,7 @@ interface SecurityAlertsSummary {
   totalOpen: number;
 }
 
-function explicitlyDisabled(result: { data: unknown; status: number; headers: Headers }, messages: readonly string[]): boolean {
+function explicitlyDisabled(result: { data: UntrustedGithubTelemetry; status: number; headers: Headers }, messages: readonly string[]): boolean {
   return (result.status === 403 || result.status === 404)
     && result.headers.get("x-ratelimit-remaining") !== "0"
     && !result.headers.has("retry-after")
@@ -1176,7 +1176,9 @@ function nextSecurityPage(link: string | null, endpoint: URL, numericPath: strin
   return next;
 }
 
-function recordSecurityAlertNumbers(data: unknown, numbers: Set<number>): boolean {
+type UntrustedGithubTelemetry = unknown;
+
+function recordSecurityAlertNumbers(data: UntrustedGithubTelemetry, numbers: Set<number>): boolean {
   if (!Array.isArray(data)) return false;
   for (const alert of data) {
     if (!isRecord(alert) || typeof alert.number !== "number") return false;
@@ -1187,11 +1189,11 @@ function recordSecurityAlertNumbers(data: unknown, numbers: Set<number>): boolea
   return true;
 }
 
-type SecurityPageResponse = Awaited<ReturnType<typeof githubFetch<unknown>>>;
+type SecurityPageResponse = Awaited<ReturnType<typeof githubFetch<UntrustedGithubTelemetry>>>;
 
 async function fetchSecurityPage(page: URL): Promise<SecurityPageResponse | undefined> {
   try {
-    return await githubFetch<unknown>(page.pathname + page.search);
+    return await githubFetch<UntrustedGithubTelemetry>(page.pathname + page.search);
   } catch (error) {
     if (error instanceof TypeError || error instanceof SyntaxError) return undefined;
     throw error;
@@ -1256,7 +1258,7 @@ function summarizeCheckSuites(checkSuites: CheckSuite[]): Pick<PrCiStatus, "stat
 }
 
 async function loadCheckSuitePage(fullName: string, headSha: string, page: number) {
-  const response = await githubFetch<unknown>(`/repos/${fullName}/commits/${headSha}/check-suites?per_page=100&page=${page}`);
+  const response = await githubFetch<UntrustedGithubTelemetry>(`/repos/${fullName}/commits/${headSha}/check-suites?per_page=100&page=${page}`);
   if (!fetchSucceeded(response)) return undefined;
   const parsed = CheckSuitePageSchema.safeParse(response.data);
   return parsed.success ? parsed.data : undefined;

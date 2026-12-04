@@ -47,6 +47,8 @@ interface ProjectMutationNotification {
   detail: string;
 }
 
+type PanelRequestRejection = unknown;
+
 type DetailPanelParams<T> = { owner?: string; repoName?: string; number?: number; data?: T };
 
 type DetailPanelKind<T> = {
@@ -98,7 +100,7 @@ function panelError<T>(
   kind: DetailPanelKind<T>,
   number: number | undefined,
   operation: string,
-  err: unknown,
+  err: PanelRequestRejection,
 ) {
   return `Failed to ${operation} ${kind.name} #${number}: ${err instanceof Error ? err.message : String(err)}`;
 }
@@ -129,7 +131,7 @@ function useDetailPanel<T>(
           api.updateParameters({ data });
         }
       })
-      .catch((err: unknown) => {
+      .catch((err: PanelRequestRejection) => {
         if (active) {
           setLoadError(panelError(kind, number, "load", err));
         }

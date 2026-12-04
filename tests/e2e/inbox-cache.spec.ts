@@ -833,12 +833,9 @@ async function discoverOpenPullRequest(
           `/api/github/repos/${owner}/${name}/prs/${pr.number}/details`,
         );
         if (!details.ok()) {
-          expect(details.status()).toBe(502);
-          expect(await details.json()).toEqual({
-            error:
-              "GitHub PR detail request failed due to unavailable check or security endpoints.",
-          });
-          continue;
+          throw new Error(
+            `Live PR detail proof blocked for ${owner}/${name}#${pr.number}: HTTP ${details.status()} ${await details.text()}`,
+          );
         }
       }
       return { owner, name, fullName: repo.full_name, number: pr.number, title: pr.title };
@@ -874,7 +871,9 @@ async function discoverPullRequestWithUnconfiguredScanner(
       `/api/github/repos/${owner}/${name}/prs/${pr.number}/details`,
     );
     if (!detailsResponse.ok()) {
-      continue;
+      throw new Error(
+        `Live security scanner proof blocked for ${owner}/${name}#${pr.number}: HTTP ${detailsResponse.status()} ${await detailsResponse.text()}`,
+      );
     }
     const detailsPayload = (await detailsResponse.json()) as PRDetailsResponse;
     if (hasUnconfiguredSecurityClass(detailsPayload)) {
