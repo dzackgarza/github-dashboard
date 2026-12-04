@@ -47,60 +47,127 @@ interface ProjectMutationNotification {
   detail: string;
 }
 
-function DockviewIssueWrapper({
-  params,
-  api,
-}: IDockviewPanelProps<{ owner?: string; repoName?: string; number?: number; data?: Issue }>) {
-  const [issue, setIssue] = useState<Issue | null>(params.data ?? null);
-  const hasParams =
-    typeof params.owner === "string" &&
-    params.owner.length > 0 &&
-    typeof params.repoName === "string" &&
-    params.repoName.length > 0 &&
-    typeof params.number === "number" &&
-    Number.isInteger(params.number) &&
-    params.number > 0;
-  const [loading, setLoading] = useState(hasParams && !params.data);
+type DetailPanelParams<T> = { owner?: string; repoName?: string; number?: number; data?: T };
+
+type DetailPanelKind<T> = {
+  collection: "issues" | "prs";
+  name: string;
+  endpointLabel: string;
+  schema: z.ZodType<T>;
+};
+
+const issuePanelKind: DetailPanelKind<Issue> = {
+  collection: "issues",
+  name: "issue",
+  endpointLabel: "Issue",
+  schema: IssueSchema,
+};
+
+const prPanelKind: DetailPanelKind<PullRequest> = {
+  collection: "prs",
+  name: "pull request",
+  endpointLabel: "PR",
+  schema: PullRequestSchema,
+};
+
+function detailPanelPath<T>(params: DetailPanelParams<T>, kind: DetailPanelKind<T>) {
+  const { owner, repoName, number } = params;
+  if (
+    typeof owner !== "string" ||
+    owner.length === 0 ||
+    typeof repoName !== "string" ||
+    repoName.length === 0 ||
+    typeof number !== "number" ||
+    !Number.isInteger(number) ||
+    number <= 0
+  ) {
+    return null;
+  }
+  return `/api/github/repos/${owner}/${repoName}/${kind.collection}/${number}`;
+}
+
+async function fetchPanelItem<T>(path: string, kind: DetailPanelKind<T>, operation: string) {
+  const response = await fetch(path);
+  if (!response.ok) {
+    throw new Error(`${kind.endpointLabel} ${operation} failed with ${response.status}`);
+  }
+  return readPayload(response, kind.schema);
+}
+
+function panelError<T>(
+  kind: DetailPanelKind<T>,
+  number: number | undefined,
+  operation: string,
+  err: unknown,
+) {
+  return `Failed to ${operation} ${kind.name} #${number}: ${err instanceof Error ? err.message : String(err)}`;
+}
+
+function useDetailPanel<T>(
+  params: DetailPanelParams<T>,
+  api: IDockviewPanelProps<DetailPanelParams<T>>["api"],
+  kind: DetailPanelKind<T>,
+) {
+  const path = detailPanelPath(params, kind);
+  const number = params.number;
+  const [item, setItem] = useState<T | null>(params.data === undefined ? null : params.data);
+  const [loading, setLoading] = useState(path !== null && params.data === undefined);
   const [loadError, setLoadError] = useState<string | null>(null);
 
   useEffect(() => {
     let active = true;
-    if (!hasParams) {
+    if (path === null) {
       setLoading(false);
       return;
     }
-
     setLoading(true);
     setLoadError(null);
-    void (async () => {
-      try {
-        const response = await fetch(
-          `/api/github/repos/${params.owner}/${params.repoName}/issues/${params.number}`,
-        );
-        if (!response.ok) {
-          throw new Error(`Issue endpoint failed with ${response.status}`);
-        }
-        const data = await readPayload(response, IssueSchema);
+    void fetchPanelItem(path, kind, "endpoint")
+      .then((data) => {
         if (active) {
-          setIssue(data);
+          setItem(data);
           api.updateParameters({ data });
         }
-      } catch (err) {
+      })
+      .catch((err: unknown) => {
         if (active) {
-          setLoadError(
-            `Failed to load issue #${params.number}: ${err instanceof Error ? err.message : String(err)}`,
-          );
+          setLoadError(panelError(kind, number, "load", err));
         }
-      } finally {
+      })
+      .finally(() => {
         if (active) {
           setLoading(false);
         }
-      }
-    })();
+      });
     return () => {
       active = false;
     };
-  }, [params.owner, params.repoName, params.number, hasParams, api]);
+  }, [path, number, kind, api]);
+
+  async function refresh() {
+    if (path === null) {
+      return;
+    }
+    try {
+      const data = await fetchPanelItem(path, kind, "refresh");
+      setItem(data);
+      api.updateParameters({ data });
+    } catch (err) {
+      setLoadError(panelError(kind, number, "refresh", err));
+    }
+  }
+
+  return { hasParams: path !== null, item, loading, loadError, refresh };
+}
+
+function DockviewIssueWrapper({ params, api }: IDockviewPanelProps<DetailPanelParams<Issue>>) {
+  const {
+    hasParams,
+    item: issue,
+    loading,
+    loadError,
+    refresh,
+  } = useDetailPanel(params, api, issuePanelKind);
 
   if (!hasParams) {
     return (
@@ -140,90 +207,19 @@ function DockviewIssueWrapper({
       owner={params.owner!}
       repoName={params.repoName!}
       issue={issue}
-      onRefreshItem={async () => {
-        if (!hasParams) {
-          return;
-        }
-
-        try {
-          const res = await fetch(
-            `/api/github/repos/${params.owner}/${params.repoName}/issues/${params.number}`,
-          );
-          if (!res.ok) {
-            throw new Error(`Issue refresh failed with ${res.status}`);
-          }
-          const data = await readPayload(res, IssueSchema);
-          setIssue(data);
-          api.updateParameters({ data });
-        } catch (err) {
-          setLoadError(
-            `Failed to refresh issue #${params.number}: ${err instanceof Error ? err.message : String(err)}`,
-          );
-        }
-      }}
+      onRefreshItem={refresh}
     />
   );
 }
 
-function DockviewPRWrapper({
-  params,
-  api,
-}: IDockviewPanelProps<{
-  owner?: string;
-  repoName?: string;
-  number?: number;
-  data?: PullRequest;
-}>) {
-  const [pr, setPr] = useState<PullRequest | null>(params.data ?? null);
-  const hasParams =
-    typeof params.owner === "string" &&
-    params.owner.length > 0 &&
-    typeof params.repoName === "string" &&
-    params.repoName.length > 0 &&
-    typeof params.number === "number" &&
-    Number.isInteger(params.number) &&
-    params.number > 0;
-  const [loading, setLoading] = useState(hasParams && !params.data);
-  const [loadError, setLoadError] = useState<string | null>(null);
-
-  useEffect(() => {
-    let active = true;
-    if (!hasParams) {
-      setLoading(false);
-      return;
-    }
-
-    setLoading(true);
-    setLoadError(null);
-    void (async () => {
-      try {
-        const response = await fetch(
-          `/api/github/repos/${params.owner}/${params.repoName}/prs/${params.number}`,
-        );
-        if (!response.ok) {
-          throw new Error(`PR endpoint failed with ${response.status}`);
-        }
-        const data = await readPayload(response, PullRequestSchema);
-        if (active) {
-          setPr(data);
-          api.updateParameters({ data });
-        }
-      } catch (err) {
-        if (active) {
-          setLoadError(
-            `Failed to load pull request #${params.number}: ${err instanceof Error ? err.message : String(err)}`,
-          );
-        }
-      } finally {
-        if (active) {
-          setLoading(false);
-        }
-      }
-    })();
-    return () => {
-      active = false;
-    };
-  }, [params.owner, params.repoName, params.number, hasParams, api]);
+function DockviewPRWrapper({ params, api }: IDockviewPanelProps<DetailPanelParams<PullRequest>>) {
+  const {
+    hasParams,
+    item: pr,
+    loading,
+    loadError,
+    refresh,
+  } = useDetailPanel(params, api, prPanelKind);
 
   if (!hasParams) {
     return (
@@ -263,27 +259,7 @@ function DockviewPRWrapper({
       owner={params.owner!}
       repoName={params.repoName!}
       pr={pr}
-      onRefreshItem={async () => {
-        if (!hasParams) {
-          return;
-        }
-
-        try {
-          const res = await fetch(
-            `/api/github/repos/${params.owner}/${params.repoName}/prs/${params.number}`,
-          );
-          if (!res.ok) {
-            throw new Error(`PR refresh failed with ${res.status}`);
-          }
-          const data = await readPayload(res, PullRequestSchema);
-          setPr(data);
-          api.updateParameters({ data });
-        } catch (err) {
-          setLoadError(
-            `Failed to refresh pull request #${params.number}: ${err instanceof Error ? err.message : String(err)}`,
-          );
-        }
-      }}
+      onRefreshItem={refresh}
     />
   );
 }
