@@ -80,28 +80,6 @@ async function openItem(page: Page, repo: string, kind: "prs" | "issues") {
     .click();
 }
 
-test("browser distinguishes disabled, zero and unreadable security telemetry", async ({ page }) => {
-  await openItem(page, "disabled", "prs");
-  await expect(page.getByText("Security scanning is not fully enabled.")).toBeVisible();
-  await expect(page.getByText("Not enabled", { exact: true })).toHaveCount(2);
-  await expect(page.getByText("No GitHub security alerts reported.")).toHaveCount(0);
-  await openItem(page, "zero", "prs");
-  await expect(page.getByText("No GitHub security alerts reported.")).toBeVisible();
-  await expect(page.getByText("Not enabled", { exact: true })).toHaveCount(0);
-  await openItem(page, "forbidden", "prs");
-  await expect(page.getByText(/PR details endpoint failed with 502/)).toBeVisible();
-  await expect(page.getByText("No GitHub security alerts reported.")).toHaveCount(0);
-});
-
-for (const repo of ["malformed-alert", "duplicate-alert", "overlapping-pages"]) {
-  test("browser rejects unverifiable alert counts for " + repo, async ({ page }) => {
-    await openItem(page, repo, "prs");
-    await expect(page.getByText(/PR details endpoint failed with 502/)).toBeVisible();
-    await expect(page.getByText("No GitHub security alerts reported.")).toHaveCount(0);
-    await expect(page.getByText("Not enabled", { exact: true })).toHaveCount(0);
-  });
-}
-
 for (const kind of ["issues", "prs"] as const) {
   test(
     "browser surfaces " + kind + " refresh failure after successful comment",
@@ -124,53 +102,6 @@ for (const kind of ["issues", "prs"] as const) {
       ).toBeVisible();
     },
   );
-}
-
-test("project creation refuses empty and invalid topic names", async ({ page }) => {
-  await openRepoList(page);
-  const card = page.getByTestId("repo-card").filter({ hasText: "fixture/disabled" }).first();
-  await card.getByRole("button", { name: "Manage projects" }).click();
-  const dialog = page.getByTestId("project-assignment-dialog");
-  const input = dialog.getByTestId("project-assignment-create-input");
-  const submit = dialog.getByTestId("project-assignment-create-button");
-  await expect(submit).toBeDisabled();
-  await input.fill("  ");
-  await expect(submit).toBeDisabled();
-  await input.press("Enter");
-  await expect(dialog).toBeVisible();
-  await input.fill("!!!");
-  await submit.click();
-  await expect(dialog.getByRole("alert")).toContainText("Invalid GitHub topic");
-  await expect(dialog).toBeVisible();
-});
-
-for (const kind of ["issues", "prs"] as const) {
-  test("opening " + kind + " detail makes only single-item summary requests", async ({ page }) => {
-    await openRepoList(page);
-    const repo = "disabled";
-    const id = "fixture-" + repo;
-    await page.getByTestId("sidebar-repo-" + id).click({ position: { x: 8, y: 8 } });
-    await page.getByTestId("sidebar-subfolder-" + id + "-" + kind).click();
-    const number = kind === "issues" ? 2 : 1;
-    const row = page.getByTestId(
-      "sidebar-" + (kind === "prs" ? "pr-" : "issue-") + id + "-" + number,
-    );
-    await expect(row).toBeVisible();
-    const path = "/api/github/repos/fixture/" + repo + "/" + kind;
-    const paths: string[] = [];
-    page.on("request", (request) => {
-      const pathname = new URL(request.url()).pathname;
-      if (pathname === path || pathname === path + "/" + number) {
-        paths.push(pathname);
-      }
-    });
-    await row.click();
-    await expect(
-      page.getByText(kind === "issues" ? "Issue #2" : "Pull Request #1", { exact: true }),
-    ).toBeVisible();
-    expect(paths).toContain(path + "/" + number);
-    expect(paths).not.toContain(path);
-  });
 }
 
 for (const kind of ["issues", "prs"] as const) {

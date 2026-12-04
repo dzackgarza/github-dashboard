@@ -455,6 +455,33 @@ test("repo and project cards use the canonical assignment dialog without body na
   }
 });
 
+test("project creation refuses empty and invalid topic names on a live repository", async ({
+  page,
+  request,
+}) => {
+  const response = await request.get("/api/github/repos");
+  assertResponseOk(response, "Repository index for project validation");
+  const repos = (await response.json()) as ReposResponse;
+  const repo = repos.repos[0];
+  assert(repo !== undefined, "Project validation requires a live repository");
+  await page.goto("/", { waitUntil: "domcontentloaded" });
+  await page.getByRole("button", { name: /^Repos \d+/ }).click();
+  const card = page.getByTestId("repo-card").filter({ hasText: repo.full_name }).first();
+  await card.getByRole("button", { name: "Manage projects" }).click();
+  const dialog = page.getByTestId("project-assignment-dialog");
+  const input = dialog.getByTestId("project-assignment-create-input");
+  const submit = dialog.getByTestId("project-assignment-create-button");
+  await expect(submit).toBeDisabled();
+  await input.fill("  ");
+  await expect(submit).toBeDisabled();
+  await input.press("Enter");
+  await expect(dialog).toBeVisible();
+  await input.fill("!!!");
+  await submit.click();
+  await expect(dialog.getByRole("alert")).toContainText("Invalid GitHub topic");
+  await expect(dialog).toBeVisible();
+});
+
 test("workspace breadcrumbs open parent dashboards through workspace tabs", async ({
   page,
   request,
@@ -1575,6 +1602,7 @@ async function assertLiveTelemetryPresentation(
     await expect(page.getByText("CI Status: UNAVAILABLE", { exact: true })).toBeVisible();
     await expect(page.getByText(/PR details endpoint failed with 502/)).toBeVisible();
     await expect(page.getByText("No GitHub security alerts reported.")).toHaveCount(0);
+    await expect(page.getByText("Not enabled", { exact: true })).toHaveCount(0);
     return;
   }
   await expect(

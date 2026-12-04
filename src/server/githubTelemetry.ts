@@ -1,5 +1,5 @@
 import * as z from "zod";
-import type { SecurityAlerts } from "../types";
+import type { SecurityAlerts, SecurityClassState } from "../types";
 
 const CheckSuiteSchema = z
   .object({
@@ -31,6 +31,19 @@ type CheckSuitePage = z.infer<typeof CheckSuitePageSchema>;
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null;
+}
+
+export const scannerDisabledMessages = {
+  dependabot: ["Dependabot alerts are disabled for this repository."],
+  "code-scanning": [
+    "Code scanning is not enabled for this repository.",
+    "Code scanning is not enabled for this repository. Please enable code scanning in the repository settings.",
+  ],
+  "secret-scanning": ["Secret scanning is disabled on this repository."],
+} as const;
+
+export function validReviewCommentCount(value: unknown): value is number {
+  return typeof value === "number" && Number.isSafeInteger(value) && value >= 0;
 }
 
 export interface SecurityPageResponse {
@@ -150,6 +163,44 @@ export function recordSecurityPage(
   return nextSecurityPage(response.headers.get("link"), endpoint, numericPath);
 }
 
+export class SecurityAlertCollector {
+  private readonly numbers = new Set<number>();
+  private readonly visited = new Set<string>();
+  private pending: URL | undefined;
+
+  constructor(
+    private readonly endpoint: URL,
+    private readonly numericPath: string,
+    private readonly disabledMessages: readonly string[],
+  ) {
+    this.pending = endpoint;
+  }
+
+  accept(response: SecurityPageResponse | undefined): URL | SecurityClassState | undefined {
+    const current = this.pending;
+    this.pending = undefined;
+    if (current === undefined || response === undefined) {
+      return undefined;
+    }
+    this.visited.add(current.href);
+    if (this.visited.size === 1 && explicitlyDisabled(response, this.disabledMessages)) {
+      return { configured: false };
+    }
+    const next = recordSecurityPage(response, this.numbers, this.endpoint, this.numericPath);
+    if (next === undefined) {
+      return undefined;
+    }
+    if (next === null) {
+      return { configured: true, open: this.numbers.size };
+    }
+    if (this.visited.has(next.href)) {
+      return undefined;
+    }
+    this.pending = next;
+    return next;
+  }
+}
+
 export interface PrCiStatus {
   state: "success" | "failure" | "pending";
   runs: {
@@ -205,4 +256,33 @@ export function reconcileCheckSuitePages(pages: CheckSuitePage[]): CheckSuite[] 
     return undefined;
   }
   return suites;
+}
+
+export function combinePrTelemetry(
+  dependabot: SecurityClassState | undefined,
+  codeScanning: SecurityClassState | undefined,
+  secretScanning: SecurityClassState | undefined,
+  checkSuites: CheckSuite[] | undefined,
+): PrCiStatus | undefined {
+  if (
+    checkSuites === undefined ||
+    dependabot === undefined ||
+    codeScanning === undefined ||
+    secretScanning === undefined
+  ) {
+    return undefined;
+  }
+  const scanners = [dependabot, codeScanning, secretScanning];
+  return {
+    ...summarizeCheckSuites(checkSuites),
+    security_alerts: {
+      dependabot,
+      codeScanning,
+      secretScanning,
+      totalOpen: scanners.reduce(
+        (count, scanner) => count + (scanner.configured ? scanner.open : 0),
+        0,
+      ),
+    },
+  };
 }

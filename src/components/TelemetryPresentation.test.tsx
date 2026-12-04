@@ -37,12 +37,14 @@ describe("telemetry presentation", () => {
     const html = renderToStaticMarkup(<SecurityAlertsPanel alerts={alerts} />);
     expect(html).toContain("Security scanning is not fully enabled.");
     expect(html.match(/Not enabled/g)).toHaveLength(2);
+    expect(html).not.toContain("No GitHub security alerts reported.");
     const configured = renderToStaticMarkup(
       <SecurityAlertsPanel
         alerts={{ dependabot: zero, codeScanning: zero, secretScanning: zero, totalOpen: 0 }}
       />,
     );
     expect(configured).toContain("No GitHub security alerts reported.");
+    expect(configured).not.toContain("Not enabled");
   });
 
   it("displays the complete multi-page alert count", () => {

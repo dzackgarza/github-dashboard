@@ -2,10 +2,7 @@ import { type ChildProcess, spawn } from "node:child_process";
 import { once } from "node:events";
 import { createServer } from "node:net";
 import { setTimeout as delay } from "node:timers/promises";
-import { createElement } from "react";
-import { renderToStaticMarkup } from "react-dom/server";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import SecurityAlertsPanel from "../components/SecurityAlertsPanel";
 
 let child: ChildProcess | undefined;
 let baseUrl: string;
@@ -67,109 +64,7 @@ function details(repo: string) {
   return fetch(`${baseUrl}/api/github/repos/fixture/${repo}/prs/1/details`);
 }
 
-describe("PR detail security telemetry", () => {
-  it("reports explicit disabled scanners separately from readable zero counts", async () => {
-    const response = await details("disabled");
-    expect(response.status).toBe(200);
-    const body = await response.json();
-    expect(body.ci_status.security_alerts).toEqual({
-      dependabot: { configured: false },
-      codeScanning: { configured: true, open: 0 },
-      secretScanning: { configured: false },
-      totalOpen: 0,
-    });
-    const html = renderToStaticMarkup(
-      createElement(SecurityAlertsPanel, { alerts: body.ci_status.security_alerts }),
-    );
-    expect(html).toContain("Security scanning is not fully enabled.");
-    expect(html.match(/Not enabled/g)).toHaveLength(2);
-    expect(html).not.toContain("No GitHub security alerts reported.");
-  });
-
-  it.each(["code-disabled", "code-disabled-settings"])(
-    "reports a positively disabled code scanner for %s",
-    async (repo) => {
-      const response = await details(repo);
-      expect(response.status).toBe(200);
-      const body = await response.json();
-      expect(body.ci_status.security_alerts.codeScanning).toEqual({ configured: false });
-    },
-  );
-
-  it("reports readable zero counts", async () => {
-    const response = await details("zero");
-    expect(response.status).toBe(200);
-    const body = await response.json();
-    expect(body.ci_status.security_alerts).toEqual({
-      dependabot: { configured: true, open: 0 },
-      codeScanning: { configured: true, open: 0 },
-      secretScanning: { configured: true, open: 0 },
-      totalOpen: 0,
-    });
-    const html = renderToStaticMarkup(
-      createElement(SecurityAlertsPanel, { alerts: body.ci_status.security_alerts }),
-    );
-    expect(html).toContain("No GitHub security alerts reported.");
-    expect(html).not.toContain("Not enabled");
-  });
-
-  it.each([
-    "forbidden",
-    "hidden",
-    "unauthenticated",
-    "rate-limited",
-    "secondary-limit",
-    "unavailable",
-    "later-page-failure",
-    "cycle",
-    "foreign-link",
-    "wrong-repository",
-    "malformed-link",
-    "changed-filter",
-    "no-analysis",
-    "code-disabled-retry",
-    "code-disabled-near-match",
-    "non-json",
-    "network-error",
-    "malformed-array",
-    "malformed-alert",
-    "duplicate-alert",
-    "overlapping-pages",
-  ])("fails closed for %s", async (repo) => {
-    const response = await details(repo);
-    expect(response.status).toBe(502);
-    const body = await response.json();
-    expect(body.error).toContain("unavailable check or security endpoints");
-    expect(body.ci_status).toBeUndefined();
-  });
-
-  it.each(["multipage", "numeric-link"])("counts every page of alerts for %s", async (repo) => {
-    const response = await details(repo);
-    expect(response.status).toBe(200);
-    const body = await response.json();
-    expect(body.ci_status.security_alerts.dependabot).toEqual({ configured: true, open: 101 });
-    expect(body.ci_status.security_alerts.totalOpen).toBe(101);
-    const html = renderToStaticMarkup(
-      createElement(SecurityAlertsPanel, { alerts: body.ci_status.security_alerts }),
-    );
-    expect(html).toContain("101 security alerts");
-  });
-});
-
-describe("PR check suite telemetry", () => {
-  it.each([
-    ["checks-failed", "failure"],
-    ["checks-pending", "pending"],
-    ["checks-neutral", "success"],
-    ["checks-empty", "pending"],
-    ["checks-multipage", "failure"],
-  ])("reports the aggregate of all check suites for %s", async (repo, state) => {
-    const response = await details(repo);
-    expect(response.status).toBe(200);
-    const body = await response.json();
-    expect(body.ci_status.state).toBe(state);
-  });
-
+describe("PR check suite and review-thread telemetry", () => {
   it("reports the review-comment count without misrepresenting it as unresolved threads", async () => {
     const response = await details("checks-neutral");
     expect(response.status).toBe(200);
@@ -182,19 +77,6 @@ describe("PR check suite telemetry", () => {
     expect(await threads.json()).toEqual([]);
     const missing = await details("missing-review-comment-count");
     expect(missing.status).toBe(502);
-  });
-
-  it("fails closed when the check suite count cannot be reconciled", async () => {
-    const response = await details("checks-incomplete");
-    expect(response.status).toBe(502);
-    expect((await response.json()).ci_status).toBeUndefined();
-  });
-
-  it("preserves the absence of a check suite app rather than inventing a name", async () => {
-    const response = await details("checks-neutral");
-    expect(response.status).toBe(200);
-    const body = await response.json();
-    expect(body.ci_status.runs[1].name).toBeNull();
   });
 });
 

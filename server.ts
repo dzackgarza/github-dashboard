@@ -7,14 +7,16 @@ import pMap from "p-map";
 import type { SecurityClassState } from "./src/types";
 import { applyConditionalEtag, cacheResponse, type GithubCacheEntry } from "./src/server/githubCache";
 import {
-  explicitlyDisabled,
   parseCheckSuitePage,
   type PrCiStatus,
+  combinePrTelemetry,
   reconcileCheckSuitePages,
-  recordSecurityPage,
+  SecurityAlertCollector,
+  scannerDisabledMessages,
+  validReviewCommentCount,
   type SecurityPageResponse,
-  summarizeCheckSuites,
 } from "./src/server/githubTelemetry";
+import { readGithubResponse, readGraphqlData, readSecurityResponse } from "./src/server/githubTransport";
 import { assertValidProjectTopicName, deriveProjectTagsFromRepos } from "./src/utils/projectTopics";
 import { classifyResumePacket, countUnresolvedReviewThreads, extractClosingIssueReferences } from "./src/lib/activeWork";
 import {
@@ -135,15 +137,6 @@ interface BranchHeadCommit {
     sha: string;
     date: string;
   };
-}
-
-interface GraphqlErrorFromApi {
-  message: string;
-}
-
-interface GraphqlEnvelope<T> {
-  data?: T;
-  errors?: GraphqlErrorFromApi[];
 }
 
 interface BranchRefsGraphqlData {
@@ -310,12 +303,7 @@ async function githubFetch<T>(urlPath: string, etagKey?: string): Promise<{ data
   if (remaining) globalRateLimit.remaining = Number(remaining);
   if (reset) globalRateLimit.reset = Number(reset);
 
-  const payload = response.status === 304 ? void 0 : await response.json() as T;
-  return {
-    data: payload,
-    status: response.status,
-    headers: response.headers
-  };
+  return readGithubResponse<T>(response);
 }
 
 async function githubWrite<T>(method: "PUT" | "DELETE", urlPath: string, body: unknown): Promise<{ data: T | undefined; status: number; headers: Headers }> {
@@ -364,15 +352,7 @@ async function githubGraphql<T>(query: string, variables: Record<string, unknown
   if (remaining) globalRateLimit.remaining = Number(remaining);
   if (reset) globalRateLimit.reset = Number(reset);
 
-  if (!response.ok) {
-    throw new Error(`GitHub GraphQL request failed with status ${response.status}.`);
-  }
-  const payload = await response.json() as GraphqlEnvelope<T>;
-  if (payload.errors && payload.errors.length > 0) {
-    throw new Error(`GitHub GraphQL request failed: ${payload.errors.map((error) => error.message).join("; ")}`);
-  }
-  assert(payload.data, "GitHub GraphQL response data is missing.");
-  return payload.data;
+  return readGraphqlData<T>(response);
 }
 
 const BRANCH_HEADS_QUERY = `
@@ -1103,38 +1083,19 @@ function fetchSucceeded<T>(result: { data: T | undefined; status: number }): res
 }
 
 async function fetchSecurityPage(page: URL): Promise<SecurityPageResponse | undefined> {
-  try {
-    return await githubFetch<unknown>(page.pathname + page.search);
-  } catch (error) {
-    if (error instanceof TypeError || error instanceof SyntaxError) return undefined;
-    throw error;
-  }
+  return readSecurityResponse(githubFetch<unknown>(page.pathname + page.search));
 }
 
-async function loadSecurityAlerts(fullName: string, repoId: number, scanner: string, disabledMessages: readonly string[]): Promise<SecurityClassState | undefined> {
+async function loadSecurityAlerts(fullName: string, repoId: number, scanner: keyof typeof scannerDisabledMessages): Promise<SecurityClassState | undefined> {
   const endpoint = new URL(`https://api.github.com/repos/${fullName}/${scanner}/alerts?state=open&per_page=100`);
   endpoint.searchParams.sort();
   const numericPath = `/repositories/${repoId}/${scanner}/alerts`;
-  let page: URL | null = endpoint;
-  const visited = new Set<string>();
-  const numbers = new Set<number>();
-  while (page !== null) {
-    if (visited.has(page.href)) return undefined;
-    visited.add(page.href);
-    const response = await fetchSecurityPage(page);
-    if (response === undefined) return undefined;
-    if (visited.size === 1 && explicitlyDisabled(response, disabledMessages)) {
-      return { configured: false };
-    }
-    const next = recordSecurityPage(response, numbers, endpoint, numericPath);
-    if (next === undefined) return undefined;
-    page = next;
+  const collector = new SecurityAlertCollector(endpoint, numericPath, scannerDisabledMessages[scanner]);
+  let result: URL | SecurityClassState | undefined = endpoint;
+  while (result instanceof URL) {
+    result = collector.accept(await fetchSecurityPage(result));
   }
-  return { configured: true, open: numbers.size };
-}
-
-function openCount(state: SecurityClassState): number {
-  return state.configured ? state.open : 0;
+  return result;
 }
 
 async function loadCheckSuitePage(fullName: string, headSha: string, page: number) {
@@ -1157,28 +1118,12 @@ async function loadCheckSuites(fullName: string, headSha: string) {
 
 async function loadPrCiStatus(fullName: string, repoId: number, headSha: string): Promise<PrCiStatus | undefined> {
   const [dependabot, codeScanning, secretScanning, checkSuites] = await Promise.all([
-    loadSecurityAlerts(fullName, repoId, "dependabot", ["Dependabot alerts are disabled for this repository."]),
-    loadSecurityAlerts(fullName, repoId, "code-scanning", [
-      "Code scanning is not enabled for this repository.",
-      "Code scanning is not enabled for this repository. Please enable code scanning in the repository settings."
-    ]),
-    loadSecurityAlerts(fullName, repoId, "secret-scanning", ["Secret scanning is disabled on this repository."]),
+    loadSecurityAlerts(fullName, repoId, "dependabot"),
+    loadSecurityAlerts(fullName, repoId, "code-scanning"),
+    loadSecurityAlerts(fullName, repoId, "secret-scanning"),
     loadCheckSuites(fullName, headSha)
   ]);
-
-  if (checkSuites === undefined || dependabot === undefined || codeScanning === undefined || secretScanning === undefined) {
-    return undefined;
-  }
-
-  return {
-    ...summarizeCheckSuites(checkSuites),
-    security_alerts: {
-      dependabot,
-      codeScanning,
-      secretScanning,
-      totalOpen: openCount(dependabot) + openCount(codeScanning) + openCount(secretScanning)
-    }
-  };
+  return combinePrTelemetry(dependabot, codeScanning, secretScanning, checkSuites);
 }
 
 
@@ -1229,7 +1174,7 @@ app.get("/api/github/repos/:owner/:repo/prs/:number/details", asyncHandler(async
     return res.status(502).json({ error: "GitHub PR detail request failed." });
   }
 
-  if (!Number.isSafeInteger(prDetailsRes.data.review_comments) || prDetailsRes.data.review_comments < 0) {
+  if (!validReviewCommentCount(prDetailsRes.data.review_comments)) {
     return res.status(502).json({ error: "GitHub PR detail response lacks a valid review-comment count." });
   }
   const headSha = prDetailsRes.data.head?.sha;
