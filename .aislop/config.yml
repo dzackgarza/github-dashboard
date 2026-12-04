@@ -1,0 +1,2 @@
+rules:
+  ai-slop/python-print-debug: 'off'
