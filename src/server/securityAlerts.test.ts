@@ -86,12 +86,15 @@ describe("PR detail security telemetry", () => {
     expect(html).not.toContain("No GitHub security alerts reported.");
   });
 
-  it.each(["code-disabled", "code-disabled-settings"])("reports a positively disabled code scanner for %s", async (repo) => {
-    const response = await details(repo);
-    expect(response.status).toBe(200);
-    const body = await response.json();
-    expect(body.ci_status.security_alerts.codeScanning).toEqual({ configured: false });
-  });
+  it.each(["code-disabled", "code-disabled-settings"])(
+    "reports a positively disabled code scanner for %s",
+    async (repo) => {
+      const response = await details(repo);
+      expect(response.status).toBe(200);
+      const body = await response.json();
+      expect(body.ci_status.security_alerts.codeScanning).toEqual({ configured: false });
+    },
+  );
 
   it("reports readable zero counts", async () => {
     const response = await details("zero");
