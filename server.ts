@@ -1045,7 +1045,7 @@ app.get("/api/github/repos/:owner/:repo/prs/:number/review-threads", asyncHandle
   const data = await githubGraphql<PullRequestReviewThreadsGraphqlData>(PULL_REQUEST_REVIEW_THREADS_QUERY, {
     owner,
     name: repo,
-    number: String(prNumber)
+    number: prNumber
   });
 
   const reviewThreads = data.repository?.pullRequest?.reviewThreads?.nodes;

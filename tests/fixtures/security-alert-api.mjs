@@ -40,6 +40,9 @@ globalThis.fetch = async (input, init) => {
       return Response.json({ data: { repository: { refs: { nodes, pageInfo: { hasNextPage: false, endCursor: null } } } } });
     }
     if (query.includes("query PullRequestReviewThreads")) {
+      if (!Number.isInteger(variables.number)) {
+        return Response.json({ errors: [{ message: "Variable $number of type Int! was provided invalid value" }] });
+      }
       const nodes = variables.name === "thread-locations" ? [
         { id: "file", path: "file.ts", line: null, startLine: null, isOutdated: false },
         { id: "single", path: "single.ts", line: 12, startLine: null, isOutdated: false },
