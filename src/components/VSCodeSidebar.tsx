@@ -54,6 +54,97 @@ interface VSCodeSidebarProps {
   activeProjectDashboardId: string | null;
 }
 
+function RepositoryTreeItem({
+  testId,
+  active,
+  number,
+  title,
+  icon,
+  onClick,
+  children,
+}: {
+  testId: string;
+  active: boolean;
+  number: number;
+  title: string;
+  icon: React.ReactNode;
+  onClick: () => void;
+  children?: React.ReactNode;
+}) {
+  return (
+    <div
+      data-testid={testId}
+      onClick={onClick}
+      className={`flex items-center gap-2 py-1 px-2.5 hover:bg-[#2a2d2e] cursor-pointer rounded-sm group transition-colors ${
+        active
+          ? "bg-[#37373d] text-white border-l-2 border-[#007acc]"
+          : "text-gray-400 hover:text-gray-200"
+      }`}
+    >
+      {icon}
+      <span className="break-words font-mono text-[11.5px]" title={title}>
+        <span className="text-gray-500 group-hover:text-gray-300 font-semibold mr-1.5">
+          #{number}
+        </span>
+        {title}
+      </span>
+      {children}
+    </div>
+  );
+}
+
+function RepositoryTreeFolder<T>({
+  testId,
+  title,
+  icon,
+  expanded,
+  loading,
+  loadingMessage,
+  emptyMessage,
+  items,
+  onToggle,
+  renderItem,
+}: {
+  testId: string;
+  title: string;
+  icon: React.ReactNode;
+  expanded: boolean;
+  loading: boolean;
+  loadingMessage: string;
+  emptyMessage: string;
+  items: T[] | undefined;
+  onToggle: () => void;
+  renderItem: (item: T) => React.ReactNode;
+}) {
+  const count = items === undefined ? 0 : items.length;
+  return (
+    <div>
+      <div
+        data-testid={testId}
+        onClick={onToggle}
+        className="flex items-center gap-2.5 py-1 px-2.5 hover:bg-[#2a2d2e] cursor-pointer text-gray-400 hover:text-white"
+      >
+        {expanded ? <ChevronDown size={12} /> : <ChevronRight size={12} />}
+        {icon}
+        <span className="font-mono font-medium">
+          {title} ({count})
+        </span>
+      </div>
+      {expanded && (
+        <div className="pl-6 border-l border-gray-800 ml-4.5 space-y-0.5 py-0.5">
+          {loading ? (
+            <div className="text-gray-600 italic py-1 px-3 text-[11px]">{loadingMessage}</div>
+          ) : items === undefined || items.length === 0 ? (
+            <div className="text-gray-600 italic py-1 px-3 text-[11px]">{emptyMessage}</div>
+          ) : (
+            items.map(renderItem)
+          )}
+        </div>
+      )}
+    </div>
+  );
+}
+
 export default function VSCodeSidebar({
   activeView,
   repos,
@@ -400,177 +491,110 @@ export default function VSCodeSidebar({
                                       Loading directory...
                                     </div>
                                   )}
-                                  <div>
-                                    <div
-                                      data-testid={`sidebar-subfolder-${normalizeFullName(repo.full_name)}-issues`}
-                                      onClick={() =>
-                                        handleToggleSubfolder(repo.full_name, "issues")
-                                      }
-                                      className="flex items-center gap-2.5 py-1 px-2.5 hover:bg-[#2a2d2e] cursor-pointer text-gray-400 hover:text-white"
-                                    >
-                                      {expandedSubfolders[`${repo.full_name}-issues`] ? (
-                                        <ChevronDown size={12} />
-                                      ) : (
-                                        <ChevronRight size={12} />
-                                      )}
-                                      <FolderGit size={12} className="text-sky-500 shrink-0" />
-                                      <span className="font-mono font-medium">
-                                        issues ({(repoIssues[repo.full_name] || []).length})
-                                      </span>
-                                    </div>
-
-                                    {expandedSubfolders[`${repo.full_name}-issues`] && (
-                                      <div className="pl-6 border-l border-gray-800 ml-4.5 space-y-0.5 py-0.5">
-                                        {loadingContent[repo.full_name] ? (
-                                          <div className="text-gray-600 italic py-1 px-3 text-[11px]">
-                                            Loading issues...
-                                          </div>
-                                        ) : (repoIssues[repo.full_name] || []).length === 0 ? (
-                                          <div className="text-gray-600 italic py-1 px-3 text-[11px]">
-                                            No issues of this state cached.
-                                          </div>
-                                        ) : (
-                                          (repoIssues[repo.full_name] || []).map((issue) => {
-                                            const isActive =
-                                              activeTabId ===
-                                              `issue-${repo.full_name}-${issue.number}`;
-                                            return (
-                                              <div
-                                                data-testid={`sidebar-issue-${normalizeFullName(repo.full_name)}-${issue.number}`}
-                                                key={issue.number}
-                                                onClick={() => {
-                                                  onSelectIssue(repo.owner.login, repo.name, issue);
-                                                  openTabs(
-                                                    `issue-${repo.full_name}-${issue.number}`,
-                                                    "issue",
-                                                    `#${issue.number} ${issue.title}`,
-                                                    repo.owner.login,
-                                                    repo.name,
-                                                    issue.number,
-                                                  );
-                                                }}
-                                                className={`flex items-center gap-2 py-1 px-2.5 hover:bg-[#2a2d2e] cursor-pointer rounded-sm group transition-colors ${
-                                                  isActive
-                                                    ? "bg-[#37373d] text-white border-l-2 border-[#007acc]"
-                                                    : "text-gray-400 hover:text-gray-200"
-                                                }`}
-                                              >
-                                                {issue.state === "open" ? (
-                                                  <CircleDot
-                                                    size={12}
-                                                    className="text-emerald-500 shrink-0"
-                                                  />
-                                                ) : (
-                                                  <CheckCircle2
-                                                    size={12}
-                                                    className="text-purple-400 shrink-0"
-                                                  />
-                                                )}
-                                                <span
-                                                  className="break-words font-mono text-[11.5px]"
-                                                  title={issue.title}
-                                                >
-                                                  <span className="text-gray-500 group-hover:text-gray-300 font-semibold mr-1.5">
-                                                    #{issue.number}
-                                                  </span>
-                                                  {issue.title}
-                                                </span>
-                                              </div>
-                                            );
-                                          })
-                                        )}
-                                      </div>
+                                  <RepositoryTreeFolder
+                                    testId={`sidebar-subfolder-${normalizeFullName(repo.full_name)}-issues`}
+                                    title="issues"
+                                    icon={<FolderGit size={12} className="text-sky-500 shrink-0" />}
+                                    expanded={Boolean(
+                                      expandedSubfolders[`${repo.full_name}-issues`],
                                     )}
-                                  </div>
+                                    loading={Boolean(loadingContent[repo.full_name])}
+                                    loadingMessage="Loading issues..."
+                                    emptyMessage="No issues of this state cached."
+                                    items={repoIssues[repo.full_name]}
+                                    onToggle={() => handleToggleSubfolder(repo.full_name, "issues")}
+                                    renderItem={(issue) => (
+                                      <RepositoryTreeItem
+                                        key={issue.number}
+                                        testId={`sidebar-issue-${normalizeFullName(repo.full_name)}-${issue.number}`}
+                                        active={
+                                          activeTabId === `issue-${repo.full_name}-${issue.number}`
+                                        }
+                                        number={issue.number}
+                                        title={issue.title}
+                                        icon={
+                                          issue.state === "open" ? (
+                                            <CircleDot
+                                              size={12}
+                                              className="text-emerald-500 shrink-0"
+                                            />
+                                          ) : (
+                                            <CheckCircle2
+                                              size={12}
+                                              className="text-purple-400 shrink-0"
+                                            />
+                                          )
+                                        }
+                                        onClick={() => {
+                                          onSelectIssue(repo.owner.login, repo.name, issue);
+                                          openTabs(
+                                            `issue-${repo.full_name}-${issue.number}`,
+                                            "issue",
+                                            `#${issue.number} ${issue.title}`,
+                                            repo.owner.login,
+                                            repo.name,
+                                            issue.number,
+                                          );
+                                        }}
+                                      />
+                                    )}
+                                  />
 
-                                  <div>
-                                    <div
-                                      data-testid={`sidebar-subfolder-${normalizeFullName(repo.full_name)}-prs`}
-                                      onClick={() => handleToggleSubfolder(repo.full_name, "prs")}
-                                      className="flex items-center gap-2.5 py-1 px-2.5 hover:bg-[#2a2d2e] cursor-pointer text-gray-400 hover:text-white"
-                                    >
-                                      {expandedSubfolders[`${repo.full_name}-prs`] ? (
-                                        <ChevronDown size={12} />
-                                      ) : (
-                                        <ChevronRight size={12} />
-                                      )}
+                                  <RepositoryTreeFolder
+                                    testId={`sidebar-subfolder-${normalizeFullName(repo.full_name)}-prs`}
+                                    title="pull_requests"
+                                    icon={
                                       <GitPullRequest
                                         size={12}
                                         className="text-purple-500 shrink-0"
                                       />
-                                      <span className="font-mono font-medium">
-                                        pull_requests ({(repoPRs[repo.full_name] || []).length})
-                                      </span>
-                                    </div>
-
-                                    {expandedSubfolders[`${repo.full_name}-prs`] && (
-                                      <div className="pl-6 border-l border-gray-800 ml-4.5 space-y-0.5 py-0.5">
-                                        {loadingContent[repo.full_name] ? (
-                                          <div className="text-gray-600 italic py-1 px-3 text-[11px]">
-                                            Loading PRs...
-                                          </div>
-                                        ) : (repoPRs[repo.full_name] || []).length === 0 ? (
-                                          <div className="text-gray-600 italic py-1 px-3 text-[11px]">
-                                            No pull requests listed.
-                                          </div>
-                                        ) : (
-                                          (repoPRs[repo.full_name] || []).map((pr) => {
-                                            const isActive =
-                                              activeTabId === `pr-${repo.full_name}-${pr.number}`;
-                                            return (
-                                              <div
-                                                data-testid={`sidebar-pr-${normalizeFullName(repo.full_name)}-${pr.number}`}
-                                                key={pr.number}
-                                                onClick={() => {
-                                                  onSelectPR(repo.owner.login, repo.name, pr);
-                                                  openTabs(
-                                                    `pr-${repo.full_name}-${pr.number}`,
-                                                    "pr",
-                                                    `#${pr.number} ${pr.title}`,
-                                                    repo.owner.login,
-                                                    repo.name,
-                                                    pr.number,
-                                                  );
-                                                }}
-                                                className={`flex items-center gap-2 py-1 px-2.5 hover:bg-[#2a2d2e] cursor-pointer rounded-sm group transition-colors ${
-                                                  isActive
-                                                    ? "bg-[#37373d] text-white border-l-2 border-[#007acc]"
-                                                    : "text-gray-400 hover:text-gray-200"
-                                                }`}
-                                              >
-                                                <GitPullRequest
-                                                  size={12}
-                                                  className="text-emerald-500 shrink-0"
-                                                />
-                                                <span
-                                                  className="break-words font-mono text-[11.5px]"
-                                                  title={pr.title}
-                                                >
-                                                  <span className="text-gray-500 group-hover:text-gray-300 font-semibold mr-1.5">
-                                                    #{pr.number}
-                                                  </span>
-                                                  {pr.title}
-                                                </span>
-
-                                                {pr.ci_status && (
-                                                  <span
-                                                    className={`ml-auto w-1.5 h-1.5 rounded-full shrink-0 ${
-                                                      pr.ci_status.state === "success"
-                                                        ? "bg-emerald-500"
-                                                        : pr.ci_status.state === "failure"
-                                                          ? "bg-red-500"
-                                                          : "bg-amber-500"
-                                                    }`}
-                                                    title={`CI state: ${pr.ci_status.state}`}
-                                                  />
-                                                )}
-                                              </div>
-                                            );
-                                          })
+                                    }
+                                    expanded={Boolean(expandedSubfolders[`${repo.full_name}-prs`])}
+                                    loading={Boolean(loadingContent[repo.full_name])}
+                                    loadingMessage="Loading PRs..."
+                                    emptyMessage="No pull requests listed."
+                                    items={repoPRs[repo.full_name]}
+                                    onToggle={() => handleToggleSubfolder(repo.full_name, "prs")}
+                                    renderItem={(pr) => (
+                                      <RepositoryTreeItem
+                                        key={pr.number}
+                                        testId={`sidebar-pr-${normalizeFullName(repo.full_name)}-${pr.number}`}
+                                        active={activeTabId === `pr-${repo.full_name}-${pr.number}`}
+                                        number={pr.number}
+                                        title={pr.title}
+                                        icon={
+                                          <GitPullRequest
+                                            size={12}
+                                            className="text-emerald-500 shrink-0"
+                                          />
+                                        }
+                                        onClick={() => {
+                                          onSelectPR(repo.owner.login, repo.name, pr);
+                                          openTabs(
+                                            `pr-${repo.full_name}-${pr.number}`,
+                                            "pr",
+                                            `#${pr.number} ${pr.title}`,
+                                            repo.owner.login,
+                                            repo.name,
+                                            pr.number,
+                                          );
+                                        }}
+                                      >
+                                        {pr.ci_status && (
+                                          <span
+                                            className={`ml-auto w-1.5 h-1.5 rounded-full shrink-0 ${
+                                              pr.ci_status.state === "success"
+                                                ? "bg-emerald-500"
+                                                : pr.ci_status.state === "failure"
+                                                  ? "bg-red-500"
+                                                  : "bg-amber-500"
+                                            }`}
+                                            title={`CI state: ${pr.ci_status.state}`}
+                                          />
                                         )}
-                                      </div>
+                                      </RepositoryTreeItem>
                                     )}
-                                  </div>
+                                  />
                                 </div>
                               )}
                             </div>

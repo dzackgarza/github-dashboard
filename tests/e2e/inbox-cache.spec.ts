@@ -1344,6 +1344,86 @@ async function assertVisibleRowsCarryLabel(
     .toBe(0);
 }
 
+async function cachedIssueCandidate(page: Page, repo: Repo): Promise<CachedInboxItem | null> {
+  const [owner, name] = repo.full_name.split("/");
+  const issuesPayload = (await (
+    await page.request.get(`/api/github/repos/${owner}/${name}/issues`)
+  ).json()) as ApiIssueLike[] | { error: string };
+  if (
+    Array.isArray(issuesPayload) &&
+    issuesPayload.length > 0 &&
+    isApiIssueLike(issuesPayload[0])
+  ) {
+    const issue = issuesPayload[0];
+    return {
+      number: issue.number,
+      title: issue.title,
+      state: issue.state,
+      created_at: issue.created_at,
+      updated_at: issue.updated_at,
+      user: {
+        login: issue.user.login,
+        avatar_url: issue.user.avatar_url,
+      },
+      repoName: name,
+      repoFullName: repo.full_name,
+      body: issue.body ?? "",
+      compositeId: `issue-${repo.full_name}-${issue.number}`,
+      comments: issue.comments,
+      labels: issue.labels.map((label) => ({ name: label.name, color: label.color })),
+      type: "issue",
+    };
+  }
+
+  return null;
+}
+
+async function cachedPRCandidate(page: Page, repo: Repo): Promise<CachedInboxItem | null> {
+  const [owner, name] = repo.full_name.split("/");
+  const prsPayload = (await (
+    await page.request.get(`/api/github/repos/${owner}/${name}/prs`)
+  ).json()) as ApiPullRequest[] | { error: string };
+  const parsedPr = PullRequestSchema.safeParse(
+    Array.isArray(prsPayload) ? prsPayload[0] : undefined,
+  );
+  if (parsedPr.success) {
+    const pr = parsedPr.data;
+    return {
+      number: pr.number,
+      title: pr.title,
+      state: pr.state,
+      created_at: pr.created_at,
+      updated_at: pr.updated_at,
+      user: {
+        login: pr.user.login,
+        avatar_url: pr.user.avatar_url,
+      },
+      repoName: name,
+      repoFullName: repo.full_name,
+      body: pr.body ?? "",
+      comments: typeof pr.comments === "number" ? pr.comments : undefined,
+      labels: pr.labels.map((label) => ({ name: label.name, color: label.color })),
+      type: "pr",
+      compositeId: `pr-${repo.full_name}-${pr.number}`,
+    };
+  }
+  return null;
+}
+
+async function findLiveCacheCandidate(page: Page, repos: Repo[]): Promise<CachedInboxItem> {
+  for (const repo of repos) {
+    const issue = await cachedIssueCandidate(page, repo);
+    if (issue !== null) {
+      return issue;
+    }
+    const pr = await cachedPRCandidate(page, repo);
+    if (pr !== null) {
+      return pr;
+    }
+  }
+  throw new Error("No live open issue or PR found to build a deterministic inbox cache fixture.");
+}
+
 test("reopened Inbox renders cached items while live refresh is active", async ({ page }) => {
   const config = await page.request.get("/api/github/config");
   const payload = ConfigResponseSchema.parse(await config.json());
@@ -1359,72 +1439,7 @@ test("reopened Inbox renders cached items while live refresh is active", async (
     .sort()
     .join("|");
 
-  let cacheCandidate: CachedInboxItem | null = null;
-  for (const repo of reposPayload.repos) {
-    const [owner, name] = repo.full_name.split("/");
-    const issuesPayload = (await (
-      await page.request.get(`/api/github/repos/${owner}/${name}/issues`)
-    ).json()) as ApiIssueLike[] | { error: string };
-    if (
-      Array.isArray(issuesPayload) &&
-      issuesPayload.length > 0 &&
-      isApiIssueLike(issuesPayload[0])
-    ) {
-      const issue = issuesPayload[0];
-      cacheCandidate = {
-        number: issue.number,
-        title: issue.title,
-        state: issue.state,
-        created_at: issue.created_at,
-        updated_at: issue.updated_at,
-        user: {
-          login: issue.user.login,
-          avatar_url: issue.user.avatar_url,
-        },
-        repoName: name,
-        repoFullName: repo.full_name,
-        body: issue.body ?? "",
-        compositeId: `issue-${repo.full_name}-${issue.number}`,
-        comments: issue.comments,
-        labels: issue.labels.map((label) => ({ name: label.name, color: label.color })),
-        type: "issue",
-      };
-      break;
-    }
-
-    const prsPayload = (await (
-      await page.request.get(`/api/github/repos/${owner}/${name}/prs`)
-    ).json()) as ApiPullRequest[] | { error: string };
-    const parsedPr = PullRequestSchema.safeParse(
-      Array.isArray(prsPayload) ? prsPayload[0] : undefined,
-    );
-    if (parsedPr.success) {
-      const pr = parsedPr.data;
-      cacheCandidate = {
-        number: pr.number,
-        title: pr.title,
-        state: pr.state,
-        created_at: pr.created_at,
-        updated_at: pr.updated_at,
-        user: {
-          login: pr.user.login,
-          avatar_url: pr.user.avatar_url,
-        },
-        repoName: name,
-        repoFullName: repo.full_name,
-        body: pr.body ?? "",
-        comments: typeof pr.comments === "number" ? pr.comments : undefined,
-        labels: pr.labels.map((label) => ({ name: label.name, color: label.color })),
-        type: "pr",
-        compositeId: `pr-${repo.full_name}-${pr.number}`,
-      };
-      break;
-    }
-  }
-
-  if (!cacheCandidate) {
-    throw new Error("No live open issue or PR found to build a deterministic inbox cache fixture.");
-  }
+  const cacheCandidate = await findLiveCacheCandidate(page, reposPayload.repos);
 
   const cacheKey = `github_dashboard_inbox_cache:${payload.user.login}`;
   const seededCache = {

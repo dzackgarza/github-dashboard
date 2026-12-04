@@ -310,14 +310,7 @@ export function ProjectAssignmentDialog({
     target.type === "repo"
       ? projectTags.filter((project) => project.repos.includes(target.repo.full_name))
       : [];
-  const unassignedProjects =
-    target.type === "repo"
-      ? projectTags.filter((project) => !project.repos.includes(target.repo.full_name))
-      : [];
-  const projectRepos =
-    target.type === "project"
-      ? repos.filter((repo) => target.project.repos.includes(repo.full_name))
-      : [];
+  const unassignedProjects = projectTags.filter((project) => !assignedProjects.includes(project));
 
   return (
     <div
@@ -332,12 +325,7 @@ export function ProjectAssignmentDialog({
         <div className="flex items-start justify-between gap-4 border-b border-[#3e3e3e] px-4 py-3">
           <div className="min-w-0">
             <div className="flex items-center gap-2 text-xs font-mono font-bold text-white">
-              {target.type === "repo" ? (
-                <FolderGit2 size={14} className="text-[#007acc]" />
-              ) : (
-                <Layers size={14} className="text-[#007acc]" />
-              )}
-              <span>{target.type === "repo" ? target.repo.full_name : target.project.name}</span>
+              <AssignmentHeading target={target} />
             </div>
             <p className="mt-1 text-[11px] text-gray-500 font-mono">
               GitHub topic-backed project assignment
@@ -451,52 +439,13 @@ export function ProjectAssignmentDialog({
               </section>
             </>
           ) : (
-            <>
-              <section className="space-y-2">
-                <h3 className="text-[11px] font-mono font-bold uppercase tracking-wider text-gray-400">
-                  Project repositories
-                </h3>
-                {projectRepos.length === 0 ? (
-                  <p className="text-xs text-gray-500 font-mono">
-                    No repositories carry this topic.
-                  </p>
-                ) : (
-                  <div className="max-h-56 space-y-2 overflow-y-auto pr-1">
-                    {projectRepos.map((repo) => (
-                      <div
-                        key={repo.full_name}
-                        className="flex items-center justify-between gap-2 rounded border border-[#3e3e3e]/70 bg-[#1e1e1f] px-2 py-1.5"
-                      >
-                        <span className="min-w-0 break-all text-[11px] font-mono text-gray-300">
-                          {repo.full_name}
-                        </span>
-                        <button
-                          type="button"
-                          onClick={() => {
-                            onRemoveRepoFromTag(target.project.id, repo.full_name);
-                            onClose();
-                          }}
-                          className="rounded px-2 py-1 text-[10px] font-mono text-gray-400 hover:bg-red-950/40 hover:text-red-200"
-                        >
-                          Remove
-                        </button>
-                      </div>
-                    ))}
-                  </div>
-                )}
-              </section>
-              <button
-                type="button"
-                onClick={() => {
-                  onDeleteProjectTag(target.project.id);
-                  onClose();
-                }}
-                className="inline-flex items-center gap-1 rounded border border-red-900/70 bg-red-950/30 px-2.5 py-1.5 text-xs font-mono text-red-200 hover:bg-red-900/40"
-              >
-                <Trash2 size={12} />
-                Remove topic from all repos
-              </button>
-            </>
+            <ProjectRepositoryAssignment
+              project={target.project}
+              repos={repos}
+              onClose={onClose}
+              onRemoveRepoFromTag={onRemoveRepoFromTag}
+              onDeleteProjectTag={onDeleteProjectTag}
+            />
           )}
         </div>
 
@@ -511,6 +460,85 @@ export function ProjectAssignmentDialog({
         </div>
       </div>
     </div>
+  );
+}
+
+function AssignmentHeading({ target }: { target: AssignmentTarget }) {
+  if (target.type === "repo") {
+    return (
+      <>
+        <FolderGit2 size={14} className="text-[#007acc]" />
+        <span>{target.repo.full_name}</span>
+      </>
+    );
+  }
+  return (
+    <>
+      <Layers size={14} className="text-[#007acc]" />
+      <span>{target.project.name}</span>
+    </>
+  );
+}
+
+function ProjectRepositoryAssignment({
+  project,
+  repos,
+  onClose,
+  onRemoveRepoFromTag,
+  onDeleteProjectTag,
+}: {
+  project: ProjectTag;
+  repos: Repo[];
+  onClose: () => void;
+  onRemoveRepoFromTag: (tagId: string, repoFullName: string) => void;
+  onDeleteProjectTag: (tagId: string) => void;
+}) {
+  const projectRepos = repos.filter((repo) => project.repos.includes(repo.full_name));
+  return (
+    <>
+      <section className="space-y-2">
+        <h3 className="text-[11px] font-mono font-bold uppercase tracking-wider text-gray-400">
+          Project repositories
+        </h3>
+        {projectRepos.length === 0 ? (
+          <p className="text-xs text-gray-500 font-mono">No repositories carry this topic.</p>
+        ) : (
+          <div className="max-h-56 space-y-2 overflow-y-auto pr-1">
+            {projectRepos.map((repo) => (
+              <div
+                key={repo.full_name}
+                className="flex items-center justify-between gap-2 rounded border border-[#3e3e3e]/70 bg-[#1e1e1f] px-2 py-1.5"
+              >
+                <span className="min-w-0 break-all text-[11px] font-mono text-gray-300">
+                  {repo.full_name}
+                </span>
+                <button
+                  type="button"
+                  onClick={() => {
+                    onRemoveRepoFromTag(project.id, repo.full_name);
+                    onClose();
+                  }}
+                  className="rounded px-2 py-1 text-[10px] font-mono text-gray-400 hover:bg-red-950/40 hover:text-red-200"
+                >
+                  Remove
+                </button>
+              </div>
+            ))}
+          </div>
+        )}
+      </section>
+      <button
+        type="button"
+        onClick={() => {
+          onDeleteProjectTag(project.id);
+          onClose();
+        }}
+        className="inline-flex items-center gap-1 rounded border border-red-900/70 bg-red-950/30 px-2.5 py-1.5 text-xs font-mono text-red-200 hover:bg-red-900/40"
+      >
+        <Trash2 size={12} />
+        Remove topic from all repos
+      </button>
+    </>
   );
 }
 

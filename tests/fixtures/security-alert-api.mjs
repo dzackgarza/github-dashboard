@@ -19,7 +19,7 @@ globalThis.fetch = async (input, init) => {
   }
   if (url.pathname === "/user") return Response.json(fixtureUser);
   if (url.pathname === "/user/repos") {
-    const names = browserFixture ? ["empty", "disabled", "forbidden", "zero", "malformed-alert", "duplicate-alert", "overlapping-pages", "archived"] : ["empty", "recent", "archived"];
+    const names = browserFixture ? ["empty", "disabled", "forbidden", "zero", "malformed-alert", "duplicate-alert", "overlapping-pages", "thread-locations", "archived"] : ["empty", "recent", "archived"];
     return Response.json(names.map((name, id) => ({
       id: id + 1, name, full_name: "fixture/" + name,
       archived: name === "archived", topics: [], updated_at: "2026-03-01T00:00:00Z",
@@ -40,7 +40,14 @@ globalThis.fetch = async (input, init) => {
       return Response.json({ data: { repository: { refs: { nodes, pageInfo: { hasNextPage: false, endCursor: null } } } } });
     }
     if (query.includes("query PullRequestReviewThreads")) {
-      return Response.json({ data: { repository: { pullRequest: { reviewThreads: { nodes: [] } } } } });
+      const nodes = variables.name === "thread-locations" ? [
+        { id: "file", path: "file.ts", line: null, startLine: null, isOutdated: false },
+        { id: "single", path: "single.ts", line: 12, startLine: null, isOutdated: false },
+        { id: "same", path: "same.ts", line: 13, startLine: 13, isOutdated: false },
+        { id: "range", path: "range.ts", line: 19, startLine: 15, isOutdated: false },
+        { id: "partial", path: "partial.ts", line: null, startLine: 21, isOutdated: true }
+      ].map(thread => ({ ...thread, isResolved: false, comments: { nodes: [] } })) : [];
+      return Response.json({ data: { repository: { pullRequest: { reviewThreads: { nodes } } } } });
     }
     throw new Error("Unexpected GraphQL query");
   }
@@ -147,6 +154,7 @@ globalThis.fetch = async (input, init) => {
     }
     case "no-analysis":
     case "code-disabled":
+    case "thread-locations":
     case "zero":
       return Response.json([]);
     default:

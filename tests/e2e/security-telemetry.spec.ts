@@ -196,3 +196,13 @@ for (const kind of ["issues", "prs"] as const) {
     await expect(page.getByText("unvalidated comment")).toHaveCount(0);
   });
 }
+
+test("review threads distinguish file-level, single-line and range locations", async ({ page }) => {
+  await openItem(page, "thread-locations", "prs");
+  await expect(page.getByText("5 outstanding discussion threads remaining")).toBeVisible();
+  await expect(page.getByText("File-level thread", { exact: true })).toBeVisible();
+  await expect(page.getByText("Line 12", { exact: true })).toBeVisible();
+  await expect(page.getByText("Line 13", { exact: true })).toBeVisible();
+  await expect(page.getByText("Lines 15-19", { exact: true })).toBeVisible();
+  await expect(page.getByText("Lines 21- · outdated", { exact: true })).toBeVisible();
+});

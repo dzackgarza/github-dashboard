@@ -39,6 +39,16 @@ interface PRDetailViewProps {
   onRefreshItem: () => Promise<void>;
 }
 
+function reviewThreadLocation({ startLine, line }: PRReviewThread) {
+  if (startLine === null) {
+    return line === null ? "File-level thread" : `Line ${line}`;
+  }
+  if (line === startLine) {
+    return `Line ${line}`;
+  }
+  return `Lines ${startLine}-${line === null ? "" : line}`;
+}
+
 export default function PRDetailView({ owner, repoName, pr, onRefreshItem }: PRDetailViewProps) {
   const fullName = `${owner}/${repoName}`;
   const { openRepo, openProject, openRepositoryExplorer, projectTags } = useWorkspace();
@@ -747,13 +757,7 @@ export default function PRDetailView({ owner, repoName, pr, onRefreshItem }: PRD
                                     {thread.path}
                                   </div>
                                   <div className="text-gray-500">
-                                    {thread.startLine !== null
-                                      ? thread.line !== null && thread.startLine === thread.line
-                                        ? `Line ${thread.line}`
-                                        : `Lines ${thread.startLine}-${thread.line ?? ""}`
-                                      : thread.line !== null
-                                        ? `Line ${thread.line}`
-                                        : "File-level thread"}
+                                    {reviewThreadLocation(thread)}
                                     {thread.isOutdated ? " · outdated" : ""}
                                   </div>
                                 </div>
