@@ -1657,6 +1657,12 @@ async function assertLiveTelemetryPresentation(
   ).toBeVisible();
   await assertLiveSecurityPresentation(sidebar, truth.alerts);
   for (const run of truth.runs) {
+    const suiteName = run.name === null ? "Unattributed check suite" : run.name;
+    const suiteOutcome = run.conclusion === null ? run.status : run.conclusion;
+    if (run.conclusion !== null && !["success", "neutral", "skipped"].includes(run.conclusion)) {
+      const suiteRow = sidebar.getByText(suiteOutcome, { exact: true }).locator("..").filter({ hasText: suiteName }).first();
+      await expect(suiteRow.getByRole("img", { name: "Failed check suite" })).toBeVisible();
+    }
     await expect(
       sidebar
         .getByText(run.name === null ? "Unattributed check suite" : run.name, { exact: true })
