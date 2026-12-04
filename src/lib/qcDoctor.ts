@@ -24,13 +24,32 @@ export type QCDoctorInstallationState = (typeof QC_DOCTOR_INSTALLATION_STATES)[n
 const QC_DOCTOR_PROFILE_NAMES = ["python", "bun", "bun-playwright", "rust", "sage"] as const;
 const QC_DOCTOR_OBSERVED_PROFILES = [...QC_DOCTOR_PROFILE_NAMES, "unknown"] as const;
 const QC_DOCTOR_FINDING_SEVERITIES = ["error", "warning"] as const;
-const QC_DOCTOR_FINDING_SURFACES = [
+const LEGACY_FINDING_SURFACES = [
   "manifest",
   "profile",
   "workflow",
   "workflow_ref",
   "justfile_delegation",
   "branch_protection",
+] as const;
+const CURRENT_FINDING_SURFACES = [
+  "justfile_contract",
+  "profile",
+  "workflow",
+  "workflow_ref",
+  "justfile_delegation",
+  "justfile_conformance",
+  "label_alignment",
+  "qc_suppression",
+] as const;
+const QC_DOCTOR_FINDING_SURFACES = [
+  ...LEGACY_FINDING_SURFACES,
+  ...CURRENT_FINDING_SURFACES,
+] as const;
+const CURRENT_PROFILE_NAMES = [
+  ...QC_DOCTOR_PROFILE_NAMES,
+  "bun-python",
+  "docs-and-configs",
 ] as const;
 const QC_DOCTOR_BRANCH_PROTECTION_STATES = [
   "not_applicable",
@@ -56,7 +75,7 @@ const QCDoctorInstallationStateSchema = z.enum(QC_DOCTOR_INSTALLATION_STATES);
 
 export const QCDoctorManifestExceptionSchema = z.strictObject({
   id: z.string(),
-  surface: QCDoctorFindingSurfaceSchema,
+  surface: z.enum(LEGACY_FINDING_SURFACES),
   reason: z.string(),
   active: z.boolean(),
 });
@@ -132,7 +151,7 @@ export const QCDoctorProfileProofRequirementSchema = z.strictObject({
 });
 export type QCDoctorProfileProofRequirement = z.infer<typeof QCDoctorProfileProofRequirementSchema>;
 
-export const QCDoctorPayloadSchema = z.strictObject({
+const LegacyQCDoctorPayloadSchema = z.strictObject({
   schema_version: z.literal(1),
   tool_version: z.string(),
   target: z.strictObject({
@@ -152,12 +171,60 @@ export const QCDoctorPayloadSchema = z.strictObject({
   justfile_delegation: z.record(z.string(), QCDoctorDelegationSchema),
   branch_protection: QCDoctorBranchProtectionSchema,
   profile_proof_requirements: z.record(z.string(), QCDoctorProfileProofRequirementSchema),
-  findings: z.array(QCDoctorFindingSchema),
+  findings: z.array(QCDoctorFindingSchema.extend({ surface: z.enum(LEGACY_FINDING_SURFACES) })),
   invalidation_inputs: z.array(z.string()),
   installation_state: QCDoctorInstallationStateSchema,
   global_status: z.enum(QC_DOCTOR_GLOBAL_STATUSES),
   exceptions: z.array(QCDoctorManifestExceptionSchema),
 });
+const CurrentProfileSchema = z.enum(CURRENT_PROFILE_NAMES);
+const CurrentObservedProfileSchema = z.enum([...CURRENT_PROFILE_NAMES, "unknown"]);
+const CurrentJustfileContractSchema = QCDoctorDeclaredManifestSchema.omit({
+  exceptions: true,
+}).extend({
+  profile: CurrentProfileSchema,
+});
+const CurrentQCDoctorPayloadSchema = LegacyQCDoctorPayloadSchema.omit({
+  branch_protection: true,
+  exceptions: true,
+}).extend({
+  declaration: z.strictObject({
+    path: z.string(),
+    sha256: z.string(),
+    justfile_contract: z.union([CurrentJustfileContractSchema, QCDoctorMissingManifestSchema]),
+  }),
+  declared_profile: CurrentObservedProfileSchema,
+  effective_profile: CurrentObservedProfileSchema,
+  justfile_delegation: z.record(
+    z.string(),
+    z.strictObject({
+      required_justfiles: z.array(z.string()),
+      observed: QCDoctorDelegationCommandSchema,
+    }),
+  ),
+  label_alignment: z.strictObject({
+    observed_state: z.enum(["not_applicable", "compliant", "misaligned", "unverifiable"]),
+    missing: z.array(z.string()),
+    drifted: z.array(z.string()),
+    variants: z.array(
+      z.strictObject({ canonical: z.string(), remote_variants: z.array(z.string()) }),
+    ),
+    evidence: z.string(),
+  }),
+  profile_proof_requirements: z.record(
+    z.string(),
+    QCDoctorProfileProofRequirementSchema.extend({
+      profile: CurrentProfileSchema,
+    }),
+  ),
+  findings: z.array(QCDoctorFindingSchema.extend({ surface: z.enum(CURRENT_FINDING_SURFACES) })),
+  global_status: z.enum(["current", "stale", "misconfigured", "unverifiable"]),
+});
+
+export const QCDoctorPayloadSchema = z.union([
+  CurrentQCDoctorPayloadSchema,
+  LegacyQCDoctorPayloadSchema,
+]);
 export type QCDoctorPayload = z.infer<typeof QCDoctorPayloadSchema>;
 
 export interface QCHealthFinding {
@@ -188,7 +255,19 @@ function formatZodError(error: z.ZodError): string {
 export function parseQCDoctorPayload(raw: unknown): QCDoctorPayload {
   const result = QCDoctorPayloadSchema.safeParse(raw);
   if (!result.success) {
-    throw new Error(`ai-review-ci doctor payload schema drift: ${formatZodError(result.error)}`);
+    const shape =
+      typeof raw === "object" &&
+      raw !== null &&
+      "declaration" in raw &&
+      typeof raw.declaration === "object" &&
+      raw.declaration !== null &&
+      "justfile_contract" in raw.declaration
+        ? CurrentQCDoctorPayloadSchema
+        : LegacyQCDoctorPayloadSchema;
+    const specific = shape.safeParse(raw);
+    throw new Error(
+      `ai-review-ci doctor payload schema drift: ${formatZodError(specific.success ? result.error : specific.error)}`,
+    );
   }
   return result.data;
 }
