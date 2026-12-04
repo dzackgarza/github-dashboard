@@ -21,7 +21,13 @@ test.beforeAll(async () => {
   baseUrl = "http://127.0.0.1:" + port;
   child = spawn(
     "node",
-    ["--import", "tsx", "--import", "./tests/fixtures/security-alert-api.mjs", "server.ts"],
+    [
+      "--import",
+      "tsx",
+      "--import",
+      new URL("../fixtures/security-alert-api.mjs", import.meta.url).href,
+      "server.ts",
+    ],
     {
       env: {
         ...process.env,

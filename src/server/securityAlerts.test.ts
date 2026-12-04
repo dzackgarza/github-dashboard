@@ -24,7 +24,13 @@ beforeAll(async () => {
   baseUrl = `http://127.0.0.1:${port}`;
   child = spawn(
     process.execPath,
-    ["--import", "tsx", "--import", "./tests/fixtures/security-alert-api.mjs", "server.ts"],
+    [
+      "--import",
+      "tsx",
+      "--import",
+      new URL("../../tests/fixtures/security-alert-api.mjs", import.meta.url).href,
+      "server.ts",
+    ],
     {
       env: { ...process.env, PORT: String(port), GITHUB_TOKEN: "fixture-not-a-credential" },
       stdio: ["ignore", "pipe", "pipe"],
