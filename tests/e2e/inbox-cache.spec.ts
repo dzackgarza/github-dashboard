@@ -974,19 +974,24 @@ function normalizedRepoTestId(fullName: string): string {
 }
 
 async function openPullRequestPanel(page: Page, pr: OpenPRSelection): Promise<void> {
-  await page.getByRole("button", { name: /^Repos \d+/ }).click();
-
   const normalizedRepo = normalizedRepoTestId(pr.fullName);
   const repoRow = page.getByTestId(`sidebar-repo-${normalizedRepo}`);
+  if (!(await repoRow.isVisible())) {
+    await page.getByRole("button", { name: /^Repos \d+/ }).click();
+  }
   await expect(repoRow).toBeVisible();
-  await repoRow.click({ position: { x: 8, y: 8 } });
 
   const prSubfolderRow = page.getByTestId(`sidebar-subfolder-${normalizedRepo}-prs`);
+  if (!(await prSubfolderRow.isVisible())) {
+    await repoRow.click({ position: { x: 8, y: 8 } });
+  }
   await prSubfolderRow.scrollIntoViewIfNeeded();
   await expect(prSubfolderRow).toBeVisible();
-  await prSubfolderRow.click();
 
   const prRow = page.getByTestId(`sidebar-pr-${normalizedRepo}-${pr.number}`);
+  if (!(await prRow.isVisible())) {
+    await prSubfolderRow.click();
+  }
   await expect(prRow).toBeVisible({ timeout: 45_000 });
   await prRow.click();
 }
@@ -1631,8 +1636,11 @@ async function assertLiveTelemetryPresentation(
   selection: OpenPRSelection,
   truth: LivePrTruth,
 ) {
-  await page.goto("/", { waitUntil: "domcontentloaded" });
   await openPullRequestPanel(page, selection);
+  await expect(page.getByRole("link", { name: "Open in GitHub" })).toHaveAttribute(
+    "href",
+    `https://github.com/${selection.fullName}/pull/${selection.number}`,
+  );
   if (truth.kind === "unavailable") {
     await expect(page.getByText("CI Status: UNAVAILABLE", { exact: true })).toBeVisible();
     await expect(page.getByText(/PR details endpoint failed with 502/)).toBeVisible();
@@ -1663,6 +1671,7 @@ async function assertLiveTelemetryPresentation(
 }
 
 test("PR detail renders independent live security and CI states", async ({ page, request }) => {
+  await page.goto("/", { waitUntil: "domcontentloaded" });
   const remaining = new Set(["disabled", "configured-zero", "unavailable", "pending", "failure"]);
   for await (const selection of liveOpenPullRequests(request)) {
     const truth = await provePrTelemetry(request, selection);
