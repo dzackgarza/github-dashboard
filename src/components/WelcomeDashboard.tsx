@@ -469,6 +469,18 @@ export default function WelcomeDashboard() {
                 ) : (
                   processedInboxItems.map((item) => {
                     const isPR = item.type === "pr";
+                    const selectedLabel = item.labels.find(
+                      (label) => label.name === inboxLabelFilter,
+                    );
+                    const visibleLabels =
+                      inboxLabelFilter === "all" || selectedLabel === undefined
+                        ? item.labels.slice(0, 2)
+                        : [
+                            selectedLabel,
+                            ...item.labels
+                              .filter((label) => label.name !== selectedLabel.name)
+                              .slice(0, 1),
+                          ];
 
                     return (
                       <div
@@ -527,7 +539,7 @@ export default function WelcomeDashboard() {
                                 <>
                                   <span>•</span>
                                   <div className="flex gap-1 select-none">
-                                    {item.labels.slice(0, 2).map((lbl: Label) => (
+                                    {visibleLabels.map((lbl: Label) => (
                                       <span
                                         key={lbl.name}
                                         data-testid="inbox-item-label"
