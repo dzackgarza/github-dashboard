@@ -2212,7 +2212,8 @@ for (const kind of ["issues", "prs"] as const) {
       },
     );
     await openLiveCommentTarget(page, target, kind);
-    await expect(page.getByText(/Failed to load comments:/)).toBeVisible();
+    await expect(page.getByRole("alert", { name: "Comments unavailable" })).toBeVisible();
+    await expect(page.getByRole("status", { name: "Comment count unavailable" })).toBeVisible();
   });
 }
 
