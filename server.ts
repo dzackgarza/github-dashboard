@@ -1133,6 +1133,29 @@ function explicitlyDisabled(result: { data: unknown; status: number; headers: He
     && result.data.message === message;
 }
 
+function matchesSecurityPageLocation(candidate: URL, endpoint: URL, numericPath: string): boolean {
+  return candidate.origin === endpoint.origin
+    && (candidate.pathname === endpoint.pathname || candidate.pathname === numericPath)
+    && !candidate.username && !candidate.password && !candidate.hash;
+}
+
+function matchesSecurityPageQuery(candidate: URL): boolean {
+  const params = candidate.searchParams;
+  return params.getAll("state").length === 1
+    && params.get("state") === "open"
+    && [...params.keys()].every(key => ["state", "per_page", "page", "after", "before"].includes(key));
+}
+
+function parseNextSecurityPage(value: string, endpoint: URL, numericPath: string): URL | undefined {
+  if (!URL.canParse(value)) return undefined;
+  const candidate = new URL(value);
+  if (!matchesSecurityPageLocation(candidate, endpoint, numericPath)) return undefined;
+  if (!matchesSecurityPageQuery(candidate)) return undefined;
+  candidate.pathname = endpoint.pathname;
+  candidate.searchParams.sort();
+  return candidate;
+}
+
 function nextSecurityPage(link: string | null, endpoint: URL, numericPath: string): URL | null | undefined {
   if (link === null) return null;
   let next: URL | null = null;
@@ -1140,21 +1163,39 @@ function nextSecurityPage(link: string | null, endpoint: URL, numericPath: strin
     const match = /^<([^>]+)>;\s*rel="(next|prev|first|last)"$/.exec(entry.trim());
     if (!match) return undefined;
     if (match[2] !== "next") continue;
-    if (next !== null || !URL.canParse(match[1])) return undefined;
-    const candidate = new URL(match[1]);
-    if (candidate.origin !== endpoint.origin
-      || (candidate.pathname !== endpoint.pathname && candidate.pathname !== numericPath)
-      || candidate.username || candidate.password || candidate.hash
-      || candidate.searchParams.getAll("state").length !== 1
-      || candidate.searchParams.get("state") !== "open"
-      || [...candidate.searchParams.keys()].some(key => !["state", "per_page", "page", "after", "before"].includes(key))) {
-      return undefined;
-    }
-    candidate.pathname = endpoint.pathname;
-    candidate.searchParams.sort();
+    if (next !== null) return undefined;
+    const candidate = parseNextSecurityPage(match[1], endpoint, numericPath);
+    if (candidate === undefined) return undefined;
     next = candidate;
   }
   return next;
+}
+
+function recordSecurityAlertNumbers(data: unknown, numbers: Set<number>): boolean {
+  if (!Array.isArray(data)) return false;
+  for (const alert of data) {
+    if (!isRecord(alert) || typeof alert.number !== "number") return false;
+    const number = alert.number;
+    if (!Number.isSafeInteger(number) || number <= 0 || numbers.has(number)) return false;
+    numbers.add(number);
+  }
+  return true;
+}
+
+type SecurityPageResponse = Awaited<ReturnType<typeof githubFetch<unknown>>>;
+
+async function fetchSecurityPage(page: URL): Promise<SecurityPageResponse | undefined> {
+  try {
+    return await githubFetch<unknown>(page.pathname + page.search);
+  } catch (error) {
+    if (error instanceof TypeError || error instanceof SyntaxError) return undefined;
+    throw error;
+  }
+}
+
+function recordSecurityPage(response: SecurityPageResponse, numbers: Set<number>, endpoint: URL, numericPath: string): URL | null | undefined {
+  if (response.status !== 200 || !recordSecurityAlertNumbers(response.data, numbers)) return undefined;
+  return nextSecurityPage(response.headers.get("link"), endpoint, numericPath);
 }
 
 async function loadSecurityAlerts(fullName: string, repoId: number, scanner: string, disabledMessage: string): Promise<SecurityClassState | undefined> {
@@ -1163,27 +1204,20 @@ async function loadSecurityAlerts(fullName: string, repoId: number, scanner: str
   const numericPath = `/repositories/${repoId}/${scanner}/alerts`;
   let page: URL | null = endpoint;
   const visited = new Set<string>();
-  let open = 0;
+  const numbers = new Set<number>();
   while (page !== null) {
     if (visited.has(page.href)) return undefined;
     visited.add(page.href);
-    let response: Awaited<ReturnType<typeof githubFetch<unknown>>>;
-    try {
-      response = await githubFetch<unknown>(page.pathname + page.search);
-    } catch (error) {
-      if (error instanceof TypeError || error instanceof SyntaxError) return undefined;
-      throw error;
-    }
+    const response = await fetchSecurityPage(page);
+    if (response === undefined) return undefined;
     if (visited.size === 1 && explicitlyDisabled(response, disabledMessage)) {
       return { configured: false };
     }
-    if (response.status !== 200 || !Array.isArray(response.data)) return undefined;
-    open += response.data.length;
-    const next = nextSecurityPage(response.headers.get("link"), endpoint, numericPath);
+    const next = recordSecurityPage(response, numbers, endpoint, numericPath);
     if (next === undefined) return undefined;
     page = next;
   }
-  return { configured: true, open };
+  return { configured: true, open: numbers.size };
 }
 
 function openCount(state: SecurityClassState): number {
