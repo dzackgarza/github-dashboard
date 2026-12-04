@@ -2449,7 +2449,7 @@ interface LiveControlRepository {
 async function liveGraphQL<T>(
   request: APIRequestContext,
   query: string,
-  variables: Record<string, string | null>,
+  variables: Record<string, string | number | null>,
 ): Promise<T> {
   const response = await request.post("https://api.github.com/graphql", {
     headers: githubApiHeaders(),
@@ -2638,4 +2638,80 @@ test("repo control plane renders live GitHub issue-to-PR claims", async ({ page,
   );
   const controlPlane = await openLiveControlPlane(page, fullName);
   await assertLiveControlClaims(controlPlane, expected);
+});
+
+interface LiveDetailControl {
+  isDraft: boolean;
+  closingIssuesReferences: {
+    nodes: { number: number; title: string; state: "OPEN" | "CLOSED"; url: string }[];
+  };
+  reviewThreads: { pageInfo: { hasNextPage: boolean } };
+}
+
+async function liveDetailControl(request: APIRequestContext, selection: OpenPRSelection) {
+  const result = await liveGraphQL<{ repository: { pullRequest: LiveDetailControl } | null }>(
+    request,
+    `query ($owner: String!, $name: String!, $number: Int!) {
+      repository(owner: $owner, name: $name) {
+        pullRequest(number: $number) {
+          isDraft
+          closingIssuesReferences(first: 100) { nodes { number title state url } }
+          reviewThreads(first: 100) { pageInfo { hasNextPage } }
+        }
+      }
+    }`,
+    { owner: selection.owner, name: selection.name, number: selection.number },
+  );
+  assert(result.repository?.pullRequest, "GitHub PR control-plane truth is missing");
+  return result.repository.pullRequest;
+}
+
+test("PR detail preserves live GitHub issue claims, draft, truncation and QC projection", async ({
+  page,
+  request,
+}) => {
+  let witness: { selection: OpenPRSelection; truth: LiveDetailControl } | undefined;
+  for await (const selection of liveOpenPullRequests(request)) {
+    const truth = await liveDetailControl(request, selection);
+    if (truth.closingIssuesReferences.nodes.length === 0) continue;
+    if (
+      (await readLivePrTelemetry(githubApiHeaders(), selection.fullName, selection.number)).kind !==
+      "available"
+    )
+      continue;
+    witness = { selection, truth };
+    break;
+  }
+  assert(witness, "Live linked PR with readable telemetry is required");
+  const { selection, truth } = witness;
+  const { fullName, number } = selection;
+  const response = await request.get(`/api/github/repos/${fullName}/prs/${number}/details`);
+  assertResponseOk(response, "Live PR detail control-plane projection");
+  const details = await response.json();
+  expect(details.is_draft).toBe(truth.isDraft);
+  expect(details.review_threads_truncated).toBe(truth.reviewThreads.pageInfo.hasNextPage);
+  expect(details.closing_issues).toEqual(
+    expect.arrayContaining(truth.closingIssuesReferences.nodes),
+  );
+  expect(details.qc_health).toEqual(
+    expect.objectContaining({
+      source: expect.stringMatching(/^(local_doctor|qc_doctor_check|unavailable)$/),
+      global_status: expect.stringMatching(
+        /^(current|stale|misconfigured|blocked_upstream|unverifiable|intentional_exception)$/,
+      ),
+    }),
+  );
+  await page.goto("/", { waitUntil: "domcontentloaded" });
+  await expect(page.getByText("Inbox")).toBeVisible({ timeout: 60_000 });
+  await openPullRequestPanel(page, selection);
+  const sidebar = page.getByTestId("pr-detail-sidebar");
+  for (const issue of truth.closingIssuesReferences.nodes) {
+    await expect(
+      sidebar.getByRole("link", { name: `#${issue.number} ${issue.title}` }),
+    ).toHaveAttribute("href", issue.url);
+  }
+  await expect(sidebar.getByText(details.qc_health.global_status, { exact: true })).toBeVisible();
+  await expect(page.getByTestId("pr-draft-status")).toHaveText(
+    truth.isDraft ? "Draft" : "Ready for review",
+  );
 });
