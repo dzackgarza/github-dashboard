@@ -1129,12 +1129,13 @@ interface SecurityAlertsSummary {
   totalOpen: number;
 }
 
-function explicitlyDisabled(result: { data: unknown; status: number; headers: Headers }, message: string): boolean {
+function explicitlyDisabled(result: { data: unknown; status: number; headers: Headers }, messages: readonly string[]): boolean {
   return (result.status === 403 || result.status === 404)
     && result.headers.get("x-ratelimit-remaining") !== "0"
     && !result.headers.has("retry-after")
     && isRecord(result.data)
-    && result.data.message === message;
+    && typeof result.data.message === "string"
+    && messages.includes(result.data.message);
 }
 
 function matchesSecurityPageLocation(candidate: URL, endpoint: URL, numericPath: string): boolean {
@@ -1202,7 +1203,7 @@ function recordSecurityPage(response: SecurityPageResponse, numbers: Set<number>
   return nextSecurityPage(response.headers.get("link"), endpoint, numericPath);
 }
 
-async function loadSecurityAlerts(fullName: string, repoId: number, scanner: string, disabledMessage: string): Promise<SecurityClassState | undefined> {
+async function loadSecurityAlerts(fullName: string, repoId: number, scanner: string, disabledMessages: readonly string[]): Promise<SecurityClassState | undefined> {
   const endpoint = new URL(`https://api.github.com/repos/${fullName}/${scanner}/alerts?state=open&per_page=100`);
   endpoint.searchParams.sort();
   const numericPath = `/repositories/${repoId}/${scanner}/alerts`;
@@ -1214,7 +1215,7 @@ async function loadSecurityAlerts(fullName: string, repoId: number, scanner: str
     visited.add(page.href);
     const response = await fetchSecurityPage(page);
     if (response === undefined) return undefined;
-    if (visited.size === 1 && explicitlyDisabled(response, disabledMessage)) {
+    if (visited.size === 1 && explicitlyDisabled(response, disabledMessages)) {
       return { configured: false };
     }
     const next = recordSecurityPage(response, numbers, endpoint, numericPath);
@@ -1277,9 +1278,12 @@ async function loadCheckSuites(fullName: string, headSha: string): Promise<Check
 
 async function loadPrCiStatus(fullName: string, repoId: number, headSha: string): Promise<PrCiStatus | undefined> {
   const [dependabot, codeScanning, secretScanning, checkSuites] = await Promise.all([
-    loadSecurityAlerts(fullName, repoId, "dependabot", "Dependabot alerts are disabled for this repository."),
-    loadSecurityAlerts(fullName, repoId, "code-scanning", "Code scanning is not enabled for this repository."),
-    loadSecurityAlerts(fullName, repoId, "secret-scanning", "Secret scanning is disabled on this repository."),
+    loadSecurityAlerts(fullName, repoId, "dependabot", ["Dependabot alerts are disabled for this repository."]),
+    loadSecurityAlerts(fullName, repoId, "code-scanning", [
+      "Code scanning is not enabled for this repository.",
+      "Code scanning is not enabled for this repository. Please enable code scanning in the repository settings."
+    ]),
+    loadSecurityAlerts(fullName, repoId, "secret-scanning", ["Secret scanning is disabled on this repository."]),
     loadCheckSuites(fullName, headSha)
   ]);
 

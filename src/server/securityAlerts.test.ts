@@ -86,8 +86,8 @@ describe("PR detail security telemetry", () => {
     expect(html).not.toContain("No GitHub security alerts reported.");
   });
 
-  it("reports a positively disabled code scanner", async () => {
-    const response = await details("code-disabled");
+  it.each(["code-disabled", "code-disabled-settings"])("reports a positively disabled code scanner for %s", async (repo) => {
+    const response = await details(repo);
     expect(response.status).toBe(200);
     const body = await response.json();
     expect(body.ci_status.security_alerts.codeScanning).toEqual({ configured: false });
@@ -124,6 +124,8 @@ describe("PR detail security telemetry", () => {
     "malformed-link",
     "changed-filter",
     "no-analysis",
+    "code-disabled-retry",
+    "code-disabled-near-match",
     "non-json",
     "network-error",
     "malformed-array",

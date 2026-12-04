@@ -116,6 +116,8 @@ globalThis.fetch = async (input, init) => {
   if (path === "code-scanning/alerts") {
     if (repo === "no-analysis") return Response.json({ message: "no analysis found" }, { status: 404 });
     if (repo === "code-disabled") return Response.json({ message: "Code scanning is not enabled for this repository." }, { status: 403 });
+    if (repo === "code-disabled-settings" || repo === "code-disabled-retry") return Response.json({ message: "Code scanning is not enabled for this repository. Please enable code scanning in the repository settings." }, { status: 403, headers: repo === "code-disabled-retry" ? { "retry-after": "60" } : {} });
+    if (repo === "code-disabled-near-match") return Response.json({ message: "Code scanning is not enabled for this repository. Resource not accessible by personal access token." }, { status: 403 });
     return Response.json([]);
   }
   if (path === "secret-scanning/alerts") {
@@ -176,6 +178,9 @@ globalThis.fetch = async (input, init) => {
     }
     case "no-analysis":
     case "code-disabled":
+    case "code-disabled-settings":
+    case "code-disabled-retry":
+    case "code-disabled-near-match":
     case "thread-locations":
     case "checks-failed":
     case "checks-pending":
