@@ -11,6 +11,7 @@ import {
 } from "@playwright/test";
 import { ConfigResponseSchema, IssueSchema, PullRequestSchema } from "../../src/lib/githubPayload";
 import { normalizeProjectTopicName } from "../../src/utils/projectTopics";
+import { type LivePrTruth, readLivePrTelemetry } from "./github-telemetry-truth";
 
 interface CachedInboxItem {
   number: number;
@@ -814,77 +815,63 @@ test("initial repo load shows a spinner toast until the repository index arrives
   }
 });
 
+async function provePrTelemetry(
+  request: APIRequestContext,
+  selection: OpenPRSelection,
+): Promise<LivePrTruth> {
+  const truth = await readLivePrTelemetry(
+    request,
+    githubApiHeaders(),
+    selection.fullName,
+    selection.number,
+  );
+  const response = await request.get(
+    `/api/github/repos/${selection.fullName}/prs/${selection.number}/details`,
+  );
+  if (truth.kind === "unavailable") {
+    expect(
+      response.status(),
+      `${selection.fullName}#${selection.number}: GitHub ${truth.endpoint} returned ${truth.status}`,
+    ).toBe(502);
+    expect(await response.json()).toEqual({
+      error: "GitHub PR detail request failed due to unavailable check or security endpoints.",
+    });
+    return truth;
+  }
+  assertResponseOk(response, `Live PR telemetry for ${selection.fullName}#${selection.number}`);
+  const body = (await response.json()) as { ci_status: unknown };
+  expect(body.ci_status).toEqual({
+    security_alerts: truth.alerts,
+    state: truth.state,
+    runs: truth.runs,
+    review_comment_count: truth.reviewCommentCount,
+  });
+  return truth;
+}
+
+async function* liveOpenPullRequests(request: APIRequestContext): AsyncGenerator<OpenPRSelection> {
+  const repos = await request.get("/api/github/repos");
+  assertResponseOk(repos, "Live dashboard repository index");
+  const reposPayload = (await repos.json()) as ReposResponse;
+  for (const repo of reposPayload.repos) {
+    const [owner, name] = repo.full_name.split("/");
+    const response = await request.get(`/api/github/repos/${owner}/${name}/prs`);
+    assertResponseOk(response, `Live dashboard PR list for ${repo.full_name}`);
+    const prsPayload = (await response.json()) as ApiPullRequest[];
+    assert(Array.isArray(prsPayload), `PR list for ${repo.full_name} is not an array`);
+    for (const pr of prsPayload) {
+      yield { owner, name, fullName: repo.full_name, number: pr.number, title: pr.title };
+    }
+  }
+}
+
 async function discoverOpenPullRequest(
   request: APIRequestContext,
   requireAvailableDetails = false,
 ): Promise<OpenPRSelection | null> {
-  const reposPayload = (await (await request.get("/api/github/repos")).json()) as ReposResponse;
-  for (const repo of reposPayload.repos) {
-    const [owner, name] = repo.full_name.split("/");
-    const prsPayload = (await (
-      await request.get(`/api/github/repos/${owner}/${name}/prs`)
-    ).json()) as ApiPullRequest[] | { error: string };
-    if (!Array.isArray(prsPayload)) {
-      continue;
-    }
-    for (const pr of prsPayload) {
-      if (requireAvailableDetails) {
-        const details = await request.get(
-          `/api/github/repos/${owner}/${name}/prs/${pr.number}/details`,
-        );
-        if (!details.ok()) {
-          throw new Error(
-            `Live PR detail proof blocked for ${owner}/${name}#${pr.number}: HTTP ${details.status()} ${await details.text()}`,
-          );
-        }
-      }
-      return { owner, name, fullName: repo.full_name, number: pr.number, title: pr.title };
-    }
-  }
-  return null;
-}
-
-function hasUnconfiguredSecurityClass(payload: PRDetailsResponse): boolean {
-  const alerts = payload.ci_status?.security_alerts;
-  if (!alerts) {
-    return false;
-  }
-  return [alerts.dependabot, alerts.codeScanning, alerts.secretScanning].some(
-    (state) => !state.configured,
-  );
-}
-
-async function discoverPullRequestWithUnconfiguredScanner(
-  request: APIRequestContext,
-): Promise<OpenPRSelection | null> {
-  const reposPayload = (await (await request.get("/api/github/repos")).json()) as ReposResponse;
-  for (const repo of reposPayload.repos) {
-    const [owner, name] = repo.full_name.split("/");
-    const prsPayload = (await (
-      await request.get(`/api/github/repos/${owner}/${name}/prs`)
-    ).json()) as ApiPullRequest[] | { error: string };
-    if (!Array.isArray(prsPayload) || prsPayload.length === 0) {
-      continue;
-    }
-    const pr = prsPayload[0];
-    const detailsResponse = await request.get(
-      `/api/github/repos/${owner}/${name}/prs/${pr.number}/details`,
-    );
-    if (!detailsResponse.ok()) {
-      throw new Error(
-        `Live security scanner proof blocked for ${owner}/${name}#${pr.number}: HTTP ${detailsResponse.status()} ${await detailsResponse.text()}`,
-      );
-    }
-    const detailsPayload = (await detailsResponse.json()) as PRDetailsResponse;
-    if (hasUnconfiguredSecurityClass(detailsPayload)) {
-      return {
-        owner,
-        name,
-        fullName: repo.full_name,
-        number: pr.number,
-        title: pr.title,
-      };
-    }
+  for await (const selection of liveOpenPullRequests(request)) {
+    if (!requireAvailableDetails) return selection;
+    if ((await provePrTelemetry(request, selection)).kind === "available") return selection;
   }
   return null;
 }
@@ -1536,56 +1523,130 @@ test("real PR detail layout can be resized without obscuring security sidebar", 
   ).toBeVisible();
 });
 
-test("PR details endpoint fails loudly when security telemetry is unavailable", async ({
+test("PR details endpoint agrees with live disabled, readable, unavailable and check suite telemetry", async ({
   request,
 }) => {
-  const selectedPR = await discoverOpenPullRequest(request);
-  if (!selectedPR) {
-    throw new Error("No open pull request fixture found for PR details endpoint proof.");
+  const remaining = new Set([
+    "disabled",
+    "zero",
+    "positive",
+    "unavailable",
+    "pending",
+    "failure",
+    "completed-success",
+    "multipage",
+  ]);
+  for await (const selection of liveOpenPullRequests(request)) {
+    const truth = await provePrTelemetry(request, selection);
+    if (truth.kind === "unavailable") {
+      remaining.delete("unavailable");
+    } else {
+      for (const state of [
+        truth.alerts.dependabot,
+        truth.alerts.codeScanning,
+        truth.alerts.secretScanning,
+      ]) {
+        if (!state.configured) remaining.delete("disabled");
+        else if (state.open === 0) remaining.delete("zero");
+        else {
+          remaining.delete("positive");
+          if (state.open > 100) remaining.delete("multipage");
+        }
+      }
+      remaining.delete(truth.state);
+      if (truth.runs.some((run) => run.conclusion === "success"))
+        remaining.delete("completed-success");
+    }
+    if (remaining.size === 0) break;
   }
-
-  const detailsResponse = await request.get(
-    `/api/github/repos/${selectedPR.owner}/${selectedPR.name}/prs/${selectedPR.number}/details`,
+  expect([...remaining], "Live GitHub truth must supply every required telemetry witness").toEqual(
+    [],
   );
-  if (!detailsResponse.ok()) {
-    expect(detailsResponse.status()).toBeGreaterThanOrEqual(400);
-    return;
-  }
-
-  const detailsPayload = (await detailsResponse.json()) as PRDetailsResponse;
-  expect(detailsPayload.ci_status).toBeTruthy();
-  expect(detailsPayload.ci_status?.security_alerts).toBeDefined();
-  expect(detailsPayload.ci_status?.security_alerts?.totalOpen).toBeGreaterThanOrEqual(0);
 });
 
-test("PR detail surfaces a not-enabled signal for repositories with security scanning unconfigured", async ({
-  page,
-  request,
-}) => {
-  const selectedPR = await discoverPullRequestWithUnconfiguredScanner(request);
-  if (!selectedPR) {
-    throw new Error(
-      "No open PR found whose repository reports an unconfigured security scanner (403/404) for the not-enabled e2e proof.",
-    );
-  }
-
-  const detailsResponse = await request.get(
-    `/api/github/repos/${selectedPR.owner}/${selectedPR.name}/prs/${selectedPR.number}/details`,
-  );
-  expect(detailsResponse.ok()).toBeTruthy();
-  const detailsPayload = (await detailsResponse.json()) as PRDetailsResponse;
-  const alerts = detailsPayload.ci_status?.security_alerts;
-  expect(alerts).toBeDefined();
-  expect(hasUnconfiguredSecurityClass(detailsPayload)).toBe(true);
-  expect(alerts?.totalOpen).toBeGreaterThanOrEqual(0);
-
+async function assertLiveTelemetryPresentation(
+  page: Page,
+  selection: OpenPRSelection,
+  truth: LivePrTruth,
+) {
   await page.goto("/", { waitUntil: "domcontentloaded" });
-  await openPullRequestPanel(page, selectedPR);
+  await openPullRequestPanel(page, selection);
+  if (truth.kind === "unavailable") {
+    await expect(page.getByText("CI Status: UNAVAILABLE", { exact: true })).toBeVisible();
+    await expect(page.getByText(/PR details endpoint failed with 502/)).toBeVisible();
+    await expect(page.getByText("No GitHub security alerts reported.")).toHaveCount(0);
+    return;
+  }
+  await expect(
+    page.getByText(`CI Status: ${truth.state.toUpperCase()}`, { exact: true }),
+  ).toBeVisible();
+  const sidebar = page.getByTestId("pr-detail-sidebar");
+  await expect(
+    sidebar.getByText(`CI Check suites (${truth.runs.length})`, { exact: true }),
+  ).toBeVisible();
+  for (const [label, state] of [
+    ["Dependabot alerts", truth.alerts.dependabot],
+    ["Code scanning alerts", truth.alerts.codeScanning],
+    ["Secret scanning alerts", truth.alerts.secretScanning],
+  ] as const) {
+    const row = sidebar.locator("li").filter({ hasText: label });
+    await expect(
+      row.getByText(state.configured ? String(state.open) : "Not enabled", { exact: true }),
+    ).toBeVisible();
+  }
+  const allEnabled =
+    truth.alerts.dependabot.configured &&
+    truth.alerts.codeScanning.configured &&
+    truth.alerts.secretScanning.configured;
+  if (truth.alerts.totalOpen > 0) {
+    await expect(
+      sidebar.getByText(`${truth.alerts.totalOpen} security alerts`, { exact: true }),
+    ).toBeVisible();
+  } else if (allEnabled) {
+    await expect(sidebar.getByText("No GitHub security alerts reported.")).toBeVisible();
+  } else {
+    await expect(
+      sidebar.getByText(
+        "Security scanning is not fully enabled. No open alerts reported by enabled scanners.",
+      ),
+    ).toBeVisible();
+  }
+  for (const run of truth.runs) {
+    await expect(
+      sidebar
+        .getByText(run.name === null ? "Unattributed check suite" : run.name, { exact: true })
+        .first(),
+    ).toBeVisible();
+    await expect(
+      sidebar
+        .getByText(run.conclusion === null ? run.status : run.conclusion, { exact: true })
+        .first(),
+    ).toBeVisible();
+  }
+}
 
-  await expect(page.getByTestId("pr-detail-main-panel")).toBeVisible({ timeout: 45_000 });
-  const rightPanel = page.getByTestId("pr-detail-sidebar");
-  await expect(rightPanel).toBeVisible();
-  await expect(rightPanel.getByText("Not enabled").first()).toBeVisible();
+test("PR detail renders independent live security and CI states", async ({ page, request }) => {
+  const remaining = new Set(["disabled", "configured-zero", "unavailable", "pending", "failure"]);
+  for await (const selection of liveOpenPullRequests(request)) {
+    const truth = await provePrTelemetry(request, selection);
+    const before = remaining.size;
+    if (truth.kind === "unavailable") {
+      remaining.delete("unavailable");
+    } else {
+      const scanners = [
+        truth.alerts.dependabot,
+        truth.alerts.codeScanning,
+        truth.alerts.secretScanning,
+      ];
+      if (scanners.some((state) => !state.configured)) remaining.delete("disabled");
+      if (scanners.every((state) => state.configured && state.open === 0))
+        remaining.delete("configured-zero");
+      remaining.delete(truth.state);
+    }
+    if (remaining.size < before) await assertLiveTelemetryPresentation(page, selection, truth);
+    if (remaining.size === 0) break;
+  }
+  expect([...remaining], "Live GitHub must supply all required UI telemetry witnesses").toEqual([]);
 });
 
 test("issue and PR detail views load summary from single-item endpoints", async ({

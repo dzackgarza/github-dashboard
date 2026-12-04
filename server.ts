@@ -4,7 +4,17 @@ import type { Request, Response, NextFunction, RequestHandler } from "express";
 import dotenv from "dotenv";
 import { createServer as createViteServer } from "vite";
 import pMap from "p-map";
-import * as z from "zod";
+import type { SecurityClassState } from "./src/types";
+import { applyConditionalEtag, cacheResponse, type GithubCacheEntry } from "./src/server/githubCache";
+import {
+  explicitlyDisabled,
+  parseCheckSuitePage,
+  type PrCiStatus,
+  reconcileCheckSuitePages,
+  recordSecurityPage,
+  type SecurityPageResponse,
+  summarizeCheckSuites,
+} from "./src/server/githubTelemetry";
 import { assertValidProjectTopicName, deriveProjectTagsFromRepos } from "./src/utils/projectTopics";
 import { classifyResumePacket, countUnresolvedReviewThreads, extractClosingIssueReferences } from "./src/lib/activeWork";
 import {
@@ -164,18 +174,6 @@ interface CommentFromApi {
   created_at: string;
 }
 
-const CheckSuiteSchema = z.object({
-  id: z.number().int().positive(),
-  app: z.object({ name: z.string().min(1) }).nullable(),
-  status: z.enum(["queued", "in_progress", "requested", "waiting", "pending", "completed"]),
-  conclusion: z.enum(["action_required", "cancelled", "timed_out", "failure", "neutral", "skipped", "stale", "startup_failure", "success"]).nullable(),
-}).refine((suite) => (suite.status === "completed") === (suite.conclusion !== null));
-type CheckSuite = z.infer<typeof CheckSuiteSchema>;
-const CheckSuitePageSchema = z.object({
-  total_count: z.number().int().nonnegative(),
-  check_suites: z.array(CheckSuiteSchema),
-});
-
 interface DiffFileFromApi {
   filename: string;
   status: string;
@@ -245,12 +243,6 @@ interface SyncLog {
   rateLimitRemaining: number;
 }
 
-interface GithubCacheEntry {
-  etag: string | null;
-  data: unknown;
-  lastSynced: string;
-}
-
 function requireArray<T>(value: unknown, message: string): T[] {
   assert(Array.isArray(value), message);
   return value as T[];
@@ -307,10 +299,7 @@ async function githubFetch<T>(urlPath: string, etagKey?: string): Promise<{ data
     "User-Agent": "GitHub-PR-Issue-Manager-Dashboard"
   };
 
-  const cachedEtag = etagKey === undefined ? undefined : serverRepoCache[etagKey]?.etag;
-  if (typeof cachedEtag === "string") {
-    headers["If-None-Match"] = cachedEtag;
-  }
+  applyConditionalEtag(headers, etagKey === undefined ? undefined : serverRepoCache[etagKey]);
 
   const response = await fetch(url, { headers });
 
@@ -563,12 +552,7 @@ function parseOptionalRouteNumber(raw: string): number | undefined {
 }
 
 function cacheCommit<T>(key: string, data: T, headers: Headers): void {
-  serverRepoCache[key] = {
-    etag: headers.get("etag"),
-    data,
-    lastSynced: new Date().toISOString()
-  };
-
+  serverRepoCache[key] = cacheResponse(data, headers, new Date());
 }
 
 function updateCachedRepoTopics(fullName: string, topics: string[]): void {
@@ -1118,91 +1102,13 @@ function fetchSucceeded<T>(result: { data: T | undefined; status: number }): res
   return result.status === 200 && result.data !== undefined;
 }
 
-type SecurityClassState =
-  | { configured: true; open: number }
-  | { configured: false };
-
-interface SecurityAlertsSummary {
-  dependabot: SecurityClassState;
-  codeScanning: SecurityClassState;
-  secretScanning: SecurityClassState;
-  totalOpen: number;
-}
-
-function explicitlyDisabled(result: { data: UntrustedGithubTelemetry; status: number; headers: Headers }, messages: readonly string[]): boolean {
-  return (result.status === 403 || result.status === 404)
-    && result.headers.get("x-ratelimit-remaining") !== "0"
-    && !result.headers.has("retry-after")
-    && isRecord(result.data)
-    && typeof result.data.message === "string"
-    && messages.includes(result.data.message);
-}
-
-function matchesSecurityPageLocation(candidate: URL, endpoint: URL, numericPath: string): boolean {
-  return candidate.origin === endpoint.origin
-    && (candidate.pathname === endpoint.pathname || candidate.pathname === numericPath)
-    && !candidate.username && !candidate.password && !candidate.hash;
-}
-
-function matchesSecurityPageQuery(candidate: URL): boolean {
-  const params = candidate.searchParams;
-  return params.getAll("state").length === 1
-    && params.get("state") === "open"
-    && [...params.keys()].every(key => ["state", "per_page", "page", "after", "before"].includes(key));
-}
-
-function parseNextSecurityPage(value: string, endpoint: URL, numericPath: string): URL | undefined {
-  if (!URL.canParse(value)) return undefined;
-  const candidate = new URL(value);
-  if (!matchesSecurityPageLocation(candidate, endpoint, numericPath)) return undefined;
-  if (!matchesSecurityPageQuery(candidate)) return undefined;
-  candidate.pathname = endpoint.pathname;
-  candidate.searchParams.sort();
-  return candidate;
-}
-
-function nextSecurityPage(link: string | null, endpoint: URL, numericPath: string): URL | null | undefined {
-  if (link === null) return null;
-  let next: URL | null = null;
-  for (const entry of link.split(",")) {
-    const match = /^<([^>]+)>;\s*rel="(next|prev|first|last)"$/.exec(entry.trim());
-    if (!match) return undefined;
-    if (match[2] !== "next") continue;
-    if (next !== null) return undefined;
-    const candidate = parseNextSecurityPage(match[1], endpoint, numericPath);
-    if (candidate === undefined) return undefined;
-    next = candidate;
-  }
-  return next;
-}
-
-type UntrustedGithubTelemetry = unknown;
-
-function recordSecurityAlertNumbers(data: UntrustedGithubTelemetry, numbers: Set<number>): boolean {
-  if (!Array.isArray(data)) return false;
-  for (const alert of data) {
-    if (!isRecord(alert) || typeof alert.number !== "number") return false;
-    const number = alert.number;
-    if (!Number.isSafeInteger(number) || number <= 0 || numbers.has(number)) return false;
-    numbers.add(number);
-  }
-  return true;
-}
-
-type SecurityPageResponse = Awaited<ReturnType<typeof githubFetch<UntrustedGithubTelemetry>>>;
-
 async function fetchSecurityPage(page: URL): Promise<SecurityPageResponse | undefined> {
   try {
-    return await githubFetch<UntrustedGithubTelemetry>(page.pathname + page.search);
+    return await githubFetch<unknown>(page.pathname + page.search);
   } catch (error) {
     if (error instanceof TypeError || error instanceof SyntaxError) return undefined;
     throw error;
   }
-}
-
-function recordSecurityPage(response: SecurityPageResponse, numbers: Set<number>, endpoint: URL, numericPath: string): URL | null | undefined {
-  if (response.status !== 200 || !recordSecurityAlertNumbers(response.data, numbers)) return undefined;
-  return nextSecurityPage(response.headers.get("link"), endpoint, numericPath);
 }
 
 async function loadSecurityAlerts(fullName: string, repoId: number, scanner: string, disabledMessages: readonly string[]): Promise<SecurityClassState | undefined> {
@@ -1231,51 +1137,22 @@ function openCount(state: SecurityClassState): number {
   return state.configured ? state.open : 0;
 }
 
-interface PrCiStatus {
-  state: "success" | "failure" | "pending";
-  runs: { name: string | null; status: string; elapsed: string; conclusion: string | null | undefined }[];
-  security_alerts: SecurityAlertsSummary;
-}
-
-const passingCheckConclusions = new Set(["success", "neutral", "skipped"]);
-
-function checkSuiteState(suite: CheckSuite): PrCiStatus["state"] {
-  if (suite.conclusion === null) return "pending";
-  return passingCheckConclusions.has(suite.conclusion) ? "success" : "failure";
-}
-
-function summarizeCheckSuites(checkSuites: CheckSuite[]): Pick<PrCiStatus, "state" | "runs"> {
-  const runs = checkSuites.map((suite) => ({
-    name: suite.app === null ? null : suite.app.name,
-    status: suite.status,
-    elapsed: "Active sync",
-    conclusion: suite.conclusion
-  }));
-  const states = checkSuites.map(checkSuiteState);
-  if (states.includes("failure")) return { state: "failure", runs };
-  if (states.length === 0 || states.includes("pending")) return { state: "pending", runs };
-  return { state: "success", runs };
-}
-
 async function loadCheckSuitePage(fullName: string, headSha: string, page: number) {
-  const response = await githubFetch<UntrustedGithubTelemetry>(`/repos/${fullName}/commits/${headSha}/check-suites?per_page=100&page=${page}`);
+  const response = await githubFetch<unknown>(`/repos/${fullName}/commits/${headSha}/check-suites?per_page=100&page=${page}`);
   if (!fetchSucceeded(response)) return undefined;
-  const parsed = CheckSuitePageSchema.safeParse(response.data);
-  return parsed.success ? parsed.data : undefined;
+  return parseCheckSuitePage(response.data);
 }
 
-async function loadCheckSuites(fullName: string, headSha: string): Promise<CheckSuite[] | undefined> {
+async function loadCheckSuites(fullName: string, headSha: string) {
   const first = await loadCheckSuitePage(fullName, headSha, 1);
   if (first === undefined) return undefined;
-  const suites = [...first.check_suites];
+  const pages = [first];
   for (let page = 2; page <= Math.ceil(first.total_count / 100); page += 1) {
     const next = await loadCheckSuitePage(fullName, headSha, page);
-    if (next === undefined || next.total_count !== first.total_count) return undefined;
-    suites.push(...next.check_suites);
+    if (next === undefined) return undefined;
+    pages.push(next);
   }
-  const ids = new Set(suites.map((suite) => suite.id));
-  if (suites.length !== first.total_count || ids.size !== suites.length) return undefined;
-  return suites;
+  return reconcileCheckSuitePages(pages);
 }
 
 async function loadPrCiStatus(fullName: string, repoId: number, headSha: string): Promise<PrCiStatus | undefined> {

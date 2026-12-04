@@ -29,6 +29,7 @@ import {
 } from "../lib/githubPayload";
 import type { Comment, DiffFile, PullRequest } from "../types";
 import MarkdownViewer from "./MarkdownViewer";
+import ReviewThreadLocation from "./ReviewThreadLocation";
 import SecurityAlertsPanel from "./SecurityAlertsPanel";
 import { WorkspaceBreadcrumbs } from "./WorkspacePrimitives";
 
@@ -37,16 +38,6 @@ interface PRDetailViewProps {
   repoName: string;
   pr: PullRequest;
   onRefreshItem: () => Promise<void>;
-}
-
-function reviewThreadLocation({ startLine, line }: PRReviewThread) {
-  if (startLine === null) {
-    return line === null ? "File-level thread" : `Line ${line}`;
-  }
-  if (line === startLine) {
-    return `Line ${line}`;
-  }
-  return `Lines ${startLine}-${line === null ? "" : line}`;
 }
 
 export default function PRDetailView({ owner, repoName, pr, onRefreshItem }: PRDetailViewProps) {
@@ -769,8 +760,7 @@ export default function PRDetailView({ owner, repoName, pr, onRefreshItem }: PRD
                                     {thread.path}
                                   </div>
                                   <div className="text-gray-500">
-                                    {reviewThreadLocation(thread)}
-                                    {thread.isOutdated ? " · outdated" : ""}
+                                    <ReviewThreadLocation thread={thread} />
                                   </div>
                                 </div>
                                 <button
