@@ -814,6 +814,7 @@ test("initial repo load shows a spinner toast until the repository index arrives
 
 async function discoverOpenPullRequest(
   request: APIRequestContext,
+  requireAvailableDetails = false,
 ): Promise<OpenPRSelection | null> {
   const reposPayload = (await (await request.get("/api/github/repos")).json()) as ReposResponse;
   for (const repo of reposPayload.repos) {
@@ -821,14 +822,23 @@ async function discoverOpenPullRequest(
     const prsPayload = (await (
       await request.get(`/api/github/repos/${owner}/${name}/prs`)
     ).json()) as ApiPullRequest[] | { error: string };
-    if (Array.isArray(prsPayload) && prsPayload.length > 0) {
-      return {
-        owner,
-        name,
-        fullName: repo.full_name,
-        number: prsPayload[0].number,
-        title: prsPayload[0].title,
-      };
+    if (!Array.isArray(prsPayload)) {
+      continue;
+    }
+    for (const pr of prsPayload) {
+      if (requireAvailableDetails) {
+        const details = await request.get(
+          `/api/github/repos/${owner}/${name}/prs/${pr.number}/details`,
+        );
+        if (!details.ok()) {
+          expect(details.status()).toBe(502);
+          expect(await details.json()).toEqual({
+            error: "GitHub PR detail request failed due to unavailable check or security endpoints.",
+          });
+          continue;
+        }
+      }
+      return { owner, name, fullName: repo.full_name, number: pr.number, title: pr.title };
     }
   }
   return null;
@@ -1474,9 +1484,9 @@ test("real PR detail layout can be resized without obscuring security sidebar", 
   request,
 }) => {
   await page.goto("/", { waitUntil: "domcontentloaded" });
-  const selectedPR = await discoverOpenPullRequest(request);
+  const selectedPR = await discoverOpenPullRequest(request, true);
   if (!selectedPR) {
-    throw new Error("No open pull request fixture found for live PR layout e2e proof.");
+    throw new Error("No live open pull request with available detail telemetry for layout proof.");
   }
 
   await openPullRequestPanel(page, selectedPR);
