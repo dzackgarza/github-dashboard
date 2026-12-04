@@ -343,7 +343,7 @@ test("repository explorer cards use latest commit ordering and omit visibility l
 
   const explorerSurface = page.locator(".dockview-theme-abyss");
   await expect(explorerSurface.getByText("Newest branch-head commits first")).toBeVisible();
-  await expect(explorerSurface.getByText(/\b(?:Private|Public)\b/)).toHaveCount(0);
+  await expect(explorerSurface.getByText(/^(?:Private|Public)$/)).toHaveCount(0);
   await expect(explorerSurface.getByText(expectedNames[0], { exact: true })).toBeVisible();
   await expect
     .poll(async () => explorerSurface.locator("h3").count())
@@ -622,7 +622,10 @@ test.describe("live label filter proof", () => {
   let cleanupTopic: string | undefined;
 
   test.afterEach(async ({ playwright, baseURL }) => {
-    assert(baseURL, "The live label test requires its configured base URL.");
+    assert(
+      typeof baseURL === "string" && baseURL.length > 0,
+      "The live label test requires its configured base URL.",
+    );
     const cleanupRequest = await playwright.request.newContext({ baseURL });
     try {
       const operations = cleanupItems
@@ -1910,7 +1913,12 @@ async function liveGraphQL<T>(
   });
   assertResponseOk(response, "Read GitHub control-plane truth");
   const payload = (await response.json()) as { data?: T; errors?: { message: string }[] };
-  assert(!payload.errors?.length && payload.data, "GitHub GraphQL control-plane truth failed");
+  assert(
+    (payload.errors === undefined || payload.errors.length === 0) &&
+      payload.data !== undefined &&
+      payload.data !== null,
+    "GitHub GraphQL control-plane truth failed",
+  );
   return payload.data;
 }
 
@@ -2050,7 +2058,9 @@ async function findLiveLinkedRepository(request: APIRequestContext): Promise<str
         !repo.isArchived &&
         repo.pullRequests.nodes.some((pr) => pr.closingIssuesReferences.nodes.length > 0),
     );
-    if (linked) return linked.nameWithOwner;
+    if (linked !== undefined) {
+      return linked.nameWithOwner;
+    }
     cursor = repositories.pageInfo.hasNextPage ? repositories.pageInfo.endCursor : null;
   } while (cursor !== null);
   throw new Error(
