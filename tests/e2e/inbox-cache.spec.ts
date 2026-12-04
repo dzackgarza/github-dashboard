@@ -7,7 +7,7 @@ import {
   type Page,
   test,
 } from "@playwright/test";
-import { ConfigResponseSchema } from "../../src/lib/githubPayload";
+import { ConfigResponseSchema, IssueSchema, PullRequestSchema } from "../../src/lib/githubPayload";
 import { normalizeProjectTopicName } from "../../src/utils/projectTopics";
 
 interface CachedInboxItem {
@@ -24,7 +24,7 @@ interface CachedInboxItem {
   repoName: string;
   body: string;
   compositeId: string;
-  comments: number;
+  comments?: number;
   labels: {
     name: string;
     color: string;
@@ -86,7 +86,7 @@ interface ApiPullRequest {
     login: string;
     avatar_url: string;
   };
-  comments: number;
+  comments?: number;
   labels: {
     name: string;
     color: string;
@@ -615,18 +615,52 @@ test("inbox exposes label filtering without redundant open-state or avatar chrom
   await expect(page.getByText(/^Showing \d+ items$/)).toBeVisible();
 });
 
-test("shared label filters constrain inbox repo and project issue and PR lists", async ({
-  page,
-  request,
-}) => {
-  const labeledIssue = await discoverLabeledIssue(request);
-  const labeledPR = await discoverLabeledPullRequest(request);
-  const reposPayload = (await (await request.get("/api/github/repos")).json()) as ReposResponse;
-  const projectName = `e2e-label-filter-${Date.now()}`;
-  const projectTopic = normalizeProjectTopicName(projectName);
-  const projectRepoNames = [...new Set([labeledIssue.fullName, labeledPR.fullName])];
+test.describe("live label filter proof", () => {
+  const cleanupItems: LabeledItemSelection[] = [];
+  let cleanupTopic: string | undefined;
 
-  try {
+  test.afterEach(async ({ playwright, baseURL }) => {
+    assert(baseURL, "The live label test requires its configured base URL.");
+    const cleanupRequest = await playwright.request.newContext({ baseURL });
+    try {
+      const operations = cleanupItems
+        .splice(0)
+        .map((item) => removeTemporaryLabel(cleanupRequest, item));
+      if (cleanupTopic !== undefined) {
+        const topic = cleanupTopic;
+        cleanupTopic = undefined;
+        operations.push(
+          cleanupRequest.delete(`/api/github/projects/${topic}`).then((response) => {
+            assertResponseOk(response, `Unable to remove temporary project topic ${topic}`);
+          }),
+        );
+      }
+      const outcomes = await Promise.allSettled(operations);
+      const failures = outcomes.flatMap((outcome) =>
+        outcome.status === "rejected" ? [outcome.reason] : [],
+      );
+      if (failures.length > 0) {
+        throw new AggregateError(failures, "Live label proof cleanup failed.");
+      }
+    } finally {
+      await cleanupRequest.dispose();
+    }
+  });
+
+  test("shared label filters constrain inbox repo and project issue and PR lists", async ({
+    page,
+    request,
+  }) => {
+    const labeledIssue = await discoverLabeledIssue(request);
+    cleanupItems.push(labeledIssue);
+    const labeledPR = await discoverLabeledPullRequest(request);
+    cleanupItems.push(labeledPR);
+    const reposPayload = (await (await request.get("/api/github/repos")).json()) as ReposResponse;
+    const projectName = `e2e-label-filter-${Date.now()}`;
+    const projectTopic = normalizeProjectTopicName(projectName);
+    cleanupTopic = projectTopic;
+    const projectRepoNames = [...new Set([labeledIssue.fullName, labeledPR.fullName])];
+
     for (const repoFullName of projectRepoNames) {
       const repo = reposPayload.repos.find((item) => item.full_name === repoFullName);
       assert(
@@ -697,11 +731,7 @@ test("shared label filters constrain inbox repo and project issue and PR lists",
       "pr-row-label",
       labeledPR.label,
     );
-  } finally {
-    await request.delete(`/api/github/projects/${projectTopic}`);
-    await removeTemporaryLabel(request, labeledIssue);
-    await removeTemporaryLabel(request, labeledPR);
-  }
+  });
 });
 
 test("project mutation toasts show a spinner while the background topic write is running", async ({
@@ -943,7 +973,10 @@ async function openPullRequestPanel(page: Page, pr: OpenPRSelection): Promise<vo
   await prRow.click();
 }
 
-function itemSelectionFrom(repo: Repo, item: ApiIssueLike): OpenItemSelection {
+function itemSelectionFrom(
+  repo: Repo,
+  item: Pick<ApiIssueLike, "number" | "title" | "body">,
+): OpenItemSelection {
   const [owner, name] = repo.full_name.split("/");
   return {
     owner,
@@ -958,20 +991,23 @@ function itemSelectionFrom(repo: Repo, item: ApiIssueLike): OpenItemSelection {
 async function findLabeledOrUnlabeledItem(
   request: APIRequestContext,
   reposPayload: ReposResponse,
-  fetchPath: (owner: string, name: string) => string,
+  kind: "issues" | "prs",
 ): Promise<{ labeled: LabeledItemSelection } | { unlabeled: OpenItemSelection | null }> {
-  let unlabeled: OpenItemSelection | null = null;
+  const schema = kind === "issues" ? IssueSchema : PullRequestSchema;
   for (const repo of reposPayload.repos) {
-    const [owner, name] = repo.full_name.split("/");
-    const payload = (await (await request.get(fetchPath(owner, name))).json()) as
-      | ApiIssueLike[]
-      | { error: string };
+    const response = await request.get(`/api/github/repos/${repo.full_name}/${kind}`);
+    if (!response.ok()) {
+      continue;
+    }
+    const payload: unknown = await response.json();
     if (!Array.isArray(payload)) {
       continue;
     }
-    const labeledItem = payload.find(
-      (candidate) => candidate.labels.length > 0 && isApiIssueLike(candidate),
-    );
+    const items = payload.flatMap((candidate: unknown) => {
+      const parsed = schema.safeParse(candidate);
+      return parsed.success ? [parsed.data] : [];
+    });
+    const labeledItem = items.find((candidate) => candidate.labels.length > 0);
     if (labeledItem) {
       return {
         labeled: {
@@ -981,23 +1017,16 @@ async function findLabeledOrUnlabeledItem(
         },
       };
     }
-    const unlabeledItem = payload.find(
-      (candidate) => candidate.labels.length === 0 && isApiIssueLike(candidate),
-    );
-    if (!unlabeled && unlabeledItem) {
-      unlabeled = itemSelectionFrom(repo, unlabeledItem);
+    if (items.length > 0) {
+      return { unlabeled: itemSelectionFrom(repo, items[0]) };
     }
   }
-  return { unlabeled };
+  return { unlabeled: null };
 }
 
 async function discoverLabeledIssue(request: APIRequestContext): Promise<LabeledItemSelection> {
   const reposPayload = (await (await request.get("/api/github/repos")).json()) as ReposResponse;
-  const found = await findLabeledOrUnlabeledItem(
-    request,
-    reposPayload,
-    (owner, name) => `/api/github/repos/${owner}/${name}/issues`,
-  );
+  const found = await findLabeledOrUnlabeledItem(request, reposPayload, "issues");
   if ("labeled" in found) {
     return found.labeled;
   }
@@ -1012,11 +1041,7 @@ async function discoverLabeledPullRequest(
   request: APIRequestContext,
 ): Promise<LabeledItemSelection> {
   const reposPayload = (await (await request.get("/api/github/repos")).json()) as ReposResponse;
-  const found = await findLabeledOrUnlabeledItem(
-    request,
-    reposPayload,
-    (owner, name) => `/api/github/repos/${owner}/${name}/prs`,
-  );
+  const found = await findLabeledOrUnlabeledItem(request, reposPayload, "prs");
   if ("labeled" in found) {
     return found.labeled;
   }
@@ -1284,19 +1309,34 @@ async function assertVisibleRowsCarryLabel(
   labelTestId: string,
   labelName: string,
 ): Promise<void> {
-  await expect(rows.first()).toBeVisible();
-  const rowCount = await rows.count();
-  let visibleRows = 0;
-  for (let index = 0; index < rowCount; index++) {
-    const row = rows.nth(index);
-    if (await row.isVisible()) {
-      visibleRows += 1;
-      await expect(
-        row.getByTestId(labelTestId).filter({ hasText: labelName }).first(),
-      ).toBeVisible();
-    }
-  }
-  assert(visibleRows > 0, `At least one visible row is required for label ${labelName}.`);
+  await expect
+    .poll(
+      async () => {
+        return rows.filter({ visible: true }).evaluateAll(
+          (elements, args) => {
+            if (elements.length === 0) {
+              return -1;
+            }
+            return elements.filter((row) => {
+              return !Array.from(row.querySelectorAll(`[data-testid="${args.labelTestId}"]`)).some(
+                (label) => {
+                  const bounds = label.getBoundingClientRect();
+                  return (
+                    label.textContent?.trim() === args.labelName &&
+                    getComputedStyle(label).visibility === "visible" &&
+                    bounds.width > 0 &&
+                    bounds.height > 0
+                  );
+                },
+              );
+            }).length;
+          },
+          { labelTestId, labelName },
+        );
+      },
+      { message: `Every visible row must contain the exact label ${labelName}` },
+    )
+    .toBe(0);
 }
 
 test("reopened Inbox renders cached items while live refresh is active", async ({ page }) => {
@@ -1350,8 +1390,11 @@ test("reopened Inbox renders cached items while live refresh is active", async (
     const prsPayload = (await (
       await page.request.get(`/api/github/repos/${owner}/${name}/prs`)
     ).json()) as ApiPullRequest[] | { error: string };
-    if (Array.isArray(prsPayload) && prsPayload.length > 0 && isApiIssueLike(prsPayload[0])) {
-      const pr = prsPayload[0];
+    const parsedPr = PullRequestSchema.safeParse(
+      Array.isArray(prsPayload) ? prsPayload[0] : undefined,
+    );
+    if (parsedPr.success) {
+      const pr = parsedPr.data;
       cacheCandidate = {
         number: pr.number,
         title: pr.title,
@@ -1365,7 +1408,7 @@ test("reopened Inbox renders cached items while live refresh is active", async (
         repoName: name,
         repoFullName: repo.full_name,
         body: pr.body ?? "",
-        comments: pr.comments,
+        comments: typeof pr.comments === "number" ? pr.comments : undefined,
         labels: pr.labels.map((label) => ({ name: label.name, color: label.color })),
         type: "pr",
         compositeId: `pr-${repo.full_name}-${pr.number}`,
