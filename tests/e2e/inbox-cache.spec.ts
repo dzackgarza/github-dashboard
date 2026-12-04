@@ -342,7 +342,7 @@ test("repository explorer cards use latest commit ordering and omit visibility l
   const explorerSurface = page.locator(".dockview-theme-abyss");
   await expect(explorerSurface.getByText("Newest branch-head commits first")).toBeVisible();
   await expect(explorerSurface.getByText(/^(?:Private|Public)$/)).toHaveCount(0);
-  await expect(explorerSurface.getByText(expectedNames[0], { exact: true })).toBeVisible();
+  await expect(explorerSurface.getByRole("heading", { name: expectedNames[0], exact: true })).toBeVisible();
   await expect
     .poll(async () => explorerSurface.locator("h3").count())
     .toBeGreaterThanOrEqual(expectedNames.length);
