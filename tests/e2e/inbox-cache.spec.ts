@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { realpathSync } from "node:fs";
 import {
@@ -2719,4 +2719,61 @@ test("PR detail preserves live GitHub issue claims, draft, truncation and QC pro
   await expect(page.getByTestId("pr-draft-status")).toHaveText(
     truth.isDraft ? "Draft" : "Not a draft",
   );
+});
+
+test("PR detail QC projection agrees with the real local doctor target", async ({ request }) => {
+  const fullName = "dzackgarza/github-dashboard";
+  const prs = await request.get(
+    `https://api.github.com/repos/${fullName}/pulls?state=all&per_page=30`,
+    { headers: githubApiHeaders() },
+  );
+  assertResponseOk(prs, "Read actual PR candidates for the local dashboard checkout");
+  const candidates = (await prs.json()) as ApiPullRequest[];
+  let number: number | undefined;
+  for (const candidate of candidates) {
+    if (
+      (await readLivePrTelemetry(githubApiHeaders(), fullName, candidate.number)).kind ===
+      "available"
+    ) {
+      number = candidate.number;
+      break;
+    }
+  }
+  assert(
+    number !== undefined,
+    "A dashboard PR with readable telemetry is required for local QC proof",
+  );
+  const root = realpathSync(
+    execFileSync("git", ["rev-parse", "--show-toplevel"], { encoding: "utf8" }).trim(),
+  );
+  const independent = spawnSync(
+    "uvx",
+    [
+      "--python",
+      "3.14",
+      "--from",
+      "git+https://github.com/dzackgarza/ai-review-ci",
+      "ai-review-ci",
+      "doctor",
+      "--target",
+      root,
+      "--json",
+    ],
+    { encoding: "utf8", timeout: 60_000 },
+  );
+  assert(
+    independent.error === undefined && independent.stdout.trim() !== "",
+    "Independent native QC doctor must produce JSON",
+  );
+  const expected = JSON.parse(independent.stdout) as {
+    global_status: string;
+    target: { root: string; head: string; remote: string };
+  };
+  expect(expected.target.root).toBe(root);
+  const response = await request.get(`/api/github/repos/${fullName}/prs/${number}/details`);
+  assertResponseOk(response, "Read actual local QC projection from the PR route");
+  const detail = PullRequestDetailSchema.parse(await response.json());
+  expect(detail.qc_health.source).toBe("local_doctor");
+  expect(detail.qc_health.global_status).toBe(expected.global_status);
+  expect(detail.qc_health.payload?.target).toEqual(expected.target);
 });
