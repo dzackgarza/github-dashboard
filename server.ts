@@ -247,7 +247,7 @@ interface SyncLog {
 }
 
 interface GithubCacheEntry {
-  etag: string;
+  etag: string | null;
   data: unknown;
   lastSynced: string;
 }
@@ -308,8 +308,9 @@ async function githubFetch<T>(urlPath: string, etagKey?: string): Promise<{ data
     "User-Agent": "GitHub-PR-Issue-Manager-Dashboard"
   };
 
-  if (etagKey && serverRepoCache[etagKey]) {
-    headers["If-None-Match"] = serverRepoCache[etagKey].etag;
+  const cachedEtag = etagKey === undefined ? undefined : serverRepoCache[etagKey]?.etag;
+  if (typeof cachedEtag === "string") {
+    headers["If-None-Match"] = cachedEtag;
   }
 
   const response = await fetch(url, { headers });
@@ -563,7 +564,7 @@ function parseOptionalRouteNumber(raw: string): number | undefined {
 
 function cacheCommit<T>(key: string, data: T, headers: Headers): void {
   serverRepoCache[key] = {
-    etag: headers.get("etag") ?? "",
+    etag: headers.get("etag"),
     data,
     lastSynced: new Date().toISOString()
   };
@@ -925,7 +926,7 @@ app.get("/api/github/repos/:owner/:repo/branches", asyncHandler(async (req, res)
 
   const finalBranches = await fetchBranchHeadCommits(fullName);
   serverRepoCache[cacheKey] = {
-    etag: "",
+    etag: null,
     data: finalBranches,
     lastSynced: new Date().toISOString()
   };

@@ -206,3 +206,18 @@ test("review threads distinguish file-level, single-line and range locations", a
   await expect(page.getByText("Lines 15-19", { exact: true })).toBeVisible();
   await expect(page.getByText("Lines 21- · outdated", { exact: true })).toBeVisible();
 });
+
+test("lists without upstream ETags remain unconditional on subsequent requests", async ({
+  request,
+}) => {
+  for (const kind of ["issues", "prs"]) {
+    const endpoint = baseUrl + "/api/github/repos/fixture/no-etag/" + kind;
+    for (let attempt = 0; attempt < 2; attempt += 1) {
+      const response = await request.get(endpoint);
+      expect(response.status()).toBe(200);
+      expect(await response.json()).toEqual([
+        expect.objectContaining({ title: "Unconditional item" }),
+      ]);
+    }
+  }
+});

@@ -65,6 +65,10 @@ globalThis.fetch = async (input, init) => {
       return Response.json({ message: "Unavailable" }, { status: 503 });
     }
     if (repo === "invalid-sync" && path === "pulls") return Response.json({ message: "not an array" });
+    if (repo === "no-etag") {
+      if (new Headers(init.headers).has("If-None-Match")) throw new Error("No upstream ETag was provided");
+      return Response.json([fixtureItem(repo, path === "pulls" ? 1 : 2, "Unconditional item", path)]);
+    }
     if (repo === "sync-conditional") {
       if (url.searchParams.get("per_page") !== "50") throw new Error("Sync and list cache must use the same page size");
       const etag = '"' + path + '"';
