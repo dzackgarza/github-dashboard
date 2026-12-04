@@ -1660,7 +1660,11 @@ async function assertLiveTelemetryPresentation(
     const suiteName = run.name === null ? "Unattributed check suite" : run.name;
     const suiteOutcome = run.conclusion === null ? run.status : run.conclusion;
     if (run.conclusion !== null && !["success", "neutral", "skipped"].includes(run.conclusion)) {
-      const suiteRow = sidebar.getByText(suiteOutcome, { exact: true }).locator("..").filter({ hasText: suiteName }).first();
+      const suiteRow = sidebar
+        .getByText(suiteOutcome, { exact: true })
+        .locator("..")
+        .filter({ hasText: suiteName })
+        .first();
       await expect(suiteRow.getByRole("img", { name: "Failed check suite" })).toBeVisible();
     }
     await expect(
@@ -1700,6 +1704,11 @@ test("PR detail renders independent live security and CI states", async ({ page,
     }
     if (remaining.size < before) {
       await assertLiveTelemetryPresentation(page, selection, truth);
+      await page.screenshot({
+        path: test
+          .info()
+          .outputPath(`${selection.fullName.replace("/", "-")}-${selection.number}-telemetry.png`),
+      });
     }
     if (remaining.size === 0) {
       break;

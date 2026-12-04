@@ -1,5 +1,6 @@
 import * as z from "zod";
 import type { ActiveWorkProjection, Comment, Issue, PullRequest, Repo, SyncLog } from "../types";
+import { CheckSuiteConclusionSchema } from "./checkSuiteState";
 import {
   QC_DOCTOR_GLOBAL_STATUSES,
   QCDoctorFindingSchema,
@@ -66,7 +67,9 @@ const CIStatusSchema = z.object({
       name: z.string().nullable(),
       status: z.string(),
       elapsed: z.string(),
-      conclusion: optionalText,
+      conclusion: CheckSuiteConclusionSchema.nullable().transform((value) =>
+        value === null ? undefined : value,
+      ),
       logs: z.string().optional(),
     }),
   ),

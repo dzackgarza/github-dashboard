@@ -1,3 +1,4 @@
+import type { CheckSuiteConclusion } from "./lib/checkSuiteState";
 import type { QCHealth } from "./lib/qcDoctor";
 
 export type { QCHealth };
@@ -63,7 +64,7 @@ export interface CIRun {
   name: string | null;
   status: string;
   elapsed: string;
-  conclusion?: string;
+  conclusion?: CheckSuiteConclusion;
   logs?: string;
 }
 

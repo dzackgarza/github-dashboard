@@ -1,4 +1,5 @@
-import { CheckCircle, Clock, XCircle } from "lucide-react";
+import { Activity, CheckCircle, Clock, XCircle } from "lucide-react";
+import { checkSuiteState } from "../lib/checkSuiteState";
 import type { CIRun, CIStatus } from "../types";
 
 export function CIStatusBadge({
@@ -31,6 +32,38 @@ export function CIStatusBadge({
         {state === undefined ? (loading ? "LOADING" : "UNAVAILABLE") : state.toUpperCase()}
       </span>
     </div>
+  );
+}
+
+export function CheckSuiteIndicator({ run }: { run: CIRun }) {
+  const state = checkSuiteState(run.conclusion);
+  if (state === "failure") {
+    return (
+      <XCircle
+        role="img"
+        aria-label="Failed check suite"
+        size={12}
+        className="text-red-400 shrink-0"
+      />
+    );
+  }
+  if (state === "success") {
+    return (
+      <CheckCircle
+        role="img"
+        aria-label="Passing check suite"
+        size={12}
+        className="text-emerald-500 shrink-0"
+      />
+    );
+  }
+  return (
+    <Activity
+      role="img"
+      aria-label="Pending check suite"
+      size={12}
+      className="text-amber-400 shrink-0"
+    />
   );
 }
 

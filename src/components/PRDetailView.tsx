@@ -2,7 +2,6 @@ import {
   Activity,
   ArrowRight,
   Calendar,
-  CheckCircle,
   Compass,
   ExternalLink,
   FileCode,
@@ -27,7 +26,7 @@ import {
   readPayload,
 } from "../lib/githubPayload";
 import type { Comment, DiffFile, PullRequest } from "../types";
-import { CIRunLabel, CIStatusBadge } from "./CheckSuitePresentation";
+import { CheckSuiteIndicator, CIRunLabel, CIStatusBadge } from "./CheckSuitePresentation";
 import MarkdownViewer from "./MarkdownViewer";
 import ReviewThreadLocation from "./ReviewThreadLocation";
 import SecurityAlertsPanel from "./SecurityAlertsPanel";
@@ -628,7 +627,9 @@ export default function PRDetailView({ owner, repoName, pr, onRefreshItem }: PRD
                       className={`text-[10px] font-bold font-mono px-1.5 py-0.5 rounded uppercase ${
                         ciStatus.state === "success"
                           ? "text-emerald-400 bg-emerald-950/20"
-                          : "text-amber-400 bg-amber-950/20"
+                          : ciStatus.state === "failure"
+                            ? "text-red-400 bg-red-950/20"
+                            : "text-amber-400 bg-amber-950/20"
                       }`}
                     >
                       {ciStatus.state}
@@ -643,7 +644,6 @@ export default function PRDetailView({ owner, repoName, pr, onRefreshItem }: PRD
                     ) : (
                       ciStatus.runs.map((run, index) => {
                         const isExpanded = expandedCIRunIndex === index;
-                        const isSuccess = run.conclusion === "success";
 
                         return (
                           <div
@@ -655,14 +655,7 @@ export default function PRDetailView({ owner, repoName, pr, onRefreshItem }: PRD
                               className="p-2 px-2.5 flex items-center justify-between hover:bg-[#202022] cursor-pointer"
                             >
                               <div className="flex items-center gap-2 min-w-0 pr-2">
-                                {isSuccess ? (
-                                  <CheckCircle
-                                    size={12}
-                                    className="text-emerald-500 shrink-0 font-bold"
-                                  />
-                                ) : (
-                                  <Activity size={12} className="text-gray-400 shrink-0" />
-                                )}
+                                <CheckSuiteIndicator run={run} />
                                 <CIRunLabel run={run} />
                               </div>
                               <span className="text-[9.5px] font-mono text-gray-500 shrink-0">

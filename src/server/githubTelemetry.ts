@@ -1,4 +1,9 @@
 import * as z from "zod";
+import {
+  type CheckSuiteConclusion,
+  CheckSuiteConclusionSchema,
+  checkSuiteState,
+} from "../lib/checkSuiteState";
 import type { SecurityAlerts, SecurityClassState } from "../types";
 
 const CheckSuiteSchema = z
@@ -6,19 +11,7 @@ const CheckSuiteSchema = z
     id: z.number().int().positive(),
     app: z.object({ name: z.string().min(1) }).nullable(),
     status: z.enum(["queued", "in_progress", "requested", "waiting", "pending", "completed"]),
-    conclusion: z
-      .enum([
-        "action_required",
-        "cancelled",
-        "timed_out",
-        "failure",
-        "neutral",
-        "skipped",
-        "stale",
-        "startup_failure",
-        "success",
-      ])
-      .nullable(),
+    conclusion: CheckSuiteConclusionSchema.nullable(),
   })
   .refine((suite) => (suite.status === "completed") === (suite.conclusion !== null));
 type CheckSuite = z.infer<typeof CheckSuiteSchema>;
@@ -207,18 +200,9 @@ export interface PrCiStatus {
     name: string | null;
     status: string;
     elapsed: string;
-    conclusion: string | null | undefined;
+    conclusion: CheckSuiteConclusion | null;
   }[];
   security_alerts: SecurityAlerts;
-}
-
-const passingCheckConclusions = new Set(["success", "neutral", "skipped"]);
-
-function checkSuiteState(suite: CheckSuite): PrCiStatus["state"] {
-  if (suite.conclusion === null) {
-    return "pending";
-  }
-  return passingCheckConclusions.has(suite.conclusion) ? "success" : "failure";
 }
 
 export function summarizeCheckSuites(
@@ -230,7 +214,7 @@ export function summarizeCheckSuites(
     elapsed: "Active sync",
     conclusion: suite.conclusion,
   }));
-  const states = checkSuites.map(checkSuiteState);
+  const states = checkSuites.map((suite) => checkSuiteState(suite.conclusion));
   if (states.includes("failure")) {
     return { state: "failure", runs };
   }
