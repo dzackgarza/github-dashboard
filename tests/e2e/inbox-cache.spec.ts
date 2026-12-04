@@ -1552,6 +1552,27 @@ test("real PR detail layout can be resized without obscuring security sidebar", 
   ).toBeVisible();
 });
 
+function recordApiTelemetryWitnesses(remaining: Set<string>, truth: LivePrTruth): void {
+  if (truth.kind === "unavailable") {
+    remaining.delete("unavailable");
+    return;
+  }
+  for (const state of Object.values({
+    dependabot: truth.alerts.dependabot,
+    codeScanning: truth.alerts.codeScanning,
+    secretScanning: truth.alerts.secretScanning,
+  })) {
+    if (!state.configured) remaining.delete("disabled");
+    else if (state.open === 0) remaining.delete("zero");
+    else {
+      remaining.delete("positive");
+      if (state.open > 100) remaining.delete("multipage");
+    }
+  }
+  remaining.delete(truth.state);
+  if (truth.runs.some((run) => run.conclusion === "success")) remaining.delete("completed-success");
+}
+
 test("PR details endpoint agrees with live disabled, readable, unavailable and check suite telemetry", async ({
   request,
 }) => {
@@ -1566,32 +1587,46 @@ test("PR details endpoint agrees with live disabled, readable, unavailable and c
     "multipage",
   ]);
   for await (const selection of liveOpenPullRequests(request)) {
-    const truth = await provePrTelemetry(request, selection);
-    if (truth.kind === "unavailable") {
-      remaining.delete("unavailable");
-    } else {
-      for (const state of [
-        truth.alerts.dependabot,
-        truth.alerts.codeScanning,
-        truth.alerts.secretScanning,
-      ]) {
-        if (!state.configured) remaining.delete("disabled");
-        else if (state.open === 0) remaining.delete("zero");
-        else {
-          remaining.delete("positive");
-          if (state.open > 100) remaining.delete("multipage");
-        }
-      }
-      remaining.delete(truth.state);
-      if (truth.runs.some((run) => run.conclusion === "success"))
-        remaining.delete("completed-success");
-    }
+    recordApiTelemetryWitnesses(remaining, await provePrTelemetry(request, selection));
     if (remaining.size === 0) break;
   }
   expect([...remaining], "Live GitHub truth must supply every required telemetry witness").toEqual(
     [],
   );
 });
+
+async function assertLiveSecurityPresentation(
+  sidebar: Locator,
+  alerts: Extract<LivePrTruth, { kind: "available" }>["alerts"],
+) {
+  for (const [label, state] of [
+    ["Dependabot alerts", alerts.dependabot],
+    ["Code scanning alerts", alerts.codeScanning],
+    ["Secret scanning alerts", alerts.secretScanning],
+  ] as const) {
+    const row = sidebar.locator("li").filter({ hasText: label });
+    await expect(
+      row.getByText(state.configured ? String(state.open) : "Not enabled", { exact: true }),
+    ).toBeVisible();
+  }
+  const allEnabled =
+    alerts.dependabot.configured &&
+    alerts.codeScanning.configured &&
+    alerts.secretScanning.configured;
+  if (alerts.totalOpen > 0) {
+    await expect(
+      sidebar.getByText(`${alerts.totalOpen} security alerts`, { exact: true }),
+    ).toBeVisible();
+  } else if (allEnabled) {
+    await expect(sidebar.getByText("No GitHub security alerts reported.")).toBeVisible();
+  } else {
+    await expect(
+      sidebar.getByText(
+        "Security scanning is not fully enabled. No open alerts reported by enabled scanners.",
+      ),
+    ).toBeVisible();
+  }
+}
 
 async function assertLiveTelemetryPresentation(
   page: Page,
@@ -1614,33 +1649,7 @@ async function assertLiveTelemetryPresentation(
   await expect(
     sidebar.getByText(`CI Check suites (${truth.runs.length})`, { exact: true }),
   ).toBeVisible();
-  for (const [label, state] of [
-    ["Dependabot alerts", truth.alerts.dependabot],
-    ["Code scanning alerts", truth.alerts.codeScanning],
-    ["Secret scanning alerts", truth.alerts.secretScanning],
-  ] as const) {
-    const row = sidebar.locator("li").filter({ hasText: label });
-    await expect(
-      row.getByText(state.configured ? String(state.open) : "Not enabled", { exact: true }),
-    ).toBeVisible();
-  }
-  const allEnabled =
-    truth.alerts.dependabot.configured &&
-    truth.alerts.codeScanning.configured &&
-    truth.alerts.secretScanning.configured;
-  if (truth.alerts.totalOpen > 0) {
-    await expect(
-      sidebar.getByText(`${truth.alerts.totalOpen} security alerts`, { exact: true }),
-    ).toBeVisible();
-  } else if (allEnabled) {
-    await expect(sidebar.getByText("No GitHub security alerts reported.")).toBeVisible();
-  } else {
-    await expect(
-      sidebar.getByText(
-        "Security scanning is not fully enabled. No open alerts reported by enabled scanners.",
-      ),
-    ).toBeVisible();
-  }
+  await assertLiveSecurityPresentation(sidebar, truth.alerts);
   for (const run of truth.runs) {
     await expect(
       sidebar
@@ -1963,24 +1972,44 @@ async function liveReviewThreads(request: APIRequestContext, selection: OpenPRSe
     .map(({ isResolved: _resolved, ...thread }) => thread);
 }
 
+async function compareLiveReviewThreads(request: APIRequestContext, selection: OpenPRSelection) {
+  const threads = await liveReviewThreads(request, selection);
+  const response = await request.get(
+    `/api/github/repos/${selection.fullName}/prs/${selection.number}/review-threads`,
+  );
+  assertResponseOk(
+    response,
+    `Live thread projection for ${selection.fullName}#${selection.number}`,
+  );
+  const actual = (await response.json()) as (Omit<ThreadTruth, "isResolved"> & {
+    latestComment: unknown;
+  })[];
+  expect(actual.map(({ latestComment: _comment, ...thread }) => thread)).toEqual(threads);
+  return threads;
+}
+
+async function assertLiveThreadPresentation(
+  page: Page,
+  selection: OpenPRSelection,
+  threads: Awaited<ReturnType<typeof liveReviewThreads>>,
+) {
+  await page.goto("/", { waitUntil: "domcontentloaded" });
+  await openPullRequestPanel(page, selection);
+  await expect(
+    page.getByText(`${threads.length} outstanding discussion threads remaining`),
+  ).toBeVisible();
+  for (const thread of threads) {
+    await expect(page.getByText(thread.path, { exact: true }).first()).toBeVisible();
+  }
+}
+
 test("live review-thread projection distinguishes review-comment totals from unresolved discussions", async ({
   page,
   request,
 }) => {
   const remaining = new Set(["resolved-with-comments", "unresolved"]);
   for await (const selection of liveOpenPullRequests(request)) {
-    const threads = await liveReviewThreads(request, selection);
-    const response = await request.get(
-      `/api/github/repos/${selection.fullName}/prs/${selection.number}/review-threads`,
-    );
-    assertResponseOk(
-      response,
-      `Live thread projection for ${selection.fullName}#${selection.number}`,
-    );
-    const actual = (await response.json()) as (Omit<ThreadTruth, "isResolved"> & {
-      latestComment: unknown;
-    })[];
-    expect(actual.map(({ latestComment: _comment, ...thread }) => thread)).toEqual(threads);
+    const threads = await compareLiveReviewThreads(request, selection);
     const truth = await provePrTelemetry(request, selection);
     if (truth.kind !== "available") {
       continue;
@@ -1994,14 +2023,7 @@ test("live review-thread projection distinguishes review-comment totals from unr
     if (witness === null || !remaining.has(witness)) {
       continue;
     }
-    await page.goto("/", { waitUntil: "domcontentloaded" });
-    await openPullRequestPanel(page, selection);
-    await expect(
-      page.getByText(`${threads.length} outstanding discussion threads remaining`),
-    ).toBeVisible();
-    for (const thread of threads) {
-      await expect(page.getByText(thread.path, { exact: true }).first()).toBeVisible();
-    }
+    await assertLiveThreadPresentation(page, selection, threads);
     remaining.delete(witness);
     if (remaining.size === 0) {
       break;

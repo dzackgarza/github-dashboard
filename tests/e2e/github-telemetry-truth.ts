@@ -63,18 +63,19 @@ class GitHubTruth {
     return pages;
   }
 
+  async explicitlyDisabled(response: APIResponse, scanner: Scanner): Promise<boolean> {
+    if (![403, 404].includes(response.status())) return false;
+    if (response.headers()["x-ratelimit-remaining"] === "0") return false;
+    if (response.headers()["retry-after"] !== undefined) return false;
+    const body = (await response.json()) as { message?: string };
+    return body.message !== undefined && disabledEvidence[scanner].includes(body.message);
+  }
+
   async scanner(repo: string, scanner: Scanner): Promise<ScannerTruth> {
     const path = `/repos/${repo}/${scannerPaths[scanner]}/alerts?state=open&per_page=100`;
     const first = await this.get(path);
-    if (
-      [403, 404].includes(first.status()) &&
-      first.headers()["x-ratelimit-remaining"] !== "0" &&
-      first.headers()["retry-after"] === undefined
-    ) {
-      const body = (await first.json()) as { message?: string };
-      if (body.message !== undefined && disabledEvidence[scanner].includes(body.message)) {
-        return { kind: "available", state: { configured: false } };
-      }
+    if (await this.explicitlyDisabled(first, scanner)) {
+      return { kind: "available", state: { configured: false } };
     }
     const ids = new Set<number>();
     for (const response of await this.pages(first)) {

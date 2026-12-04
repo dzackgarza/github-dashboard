@@ -24,7 +24,10 @@ export async function readGraphqlData<T>(response: Response): Promise<T> {
       `GitHub GraphQL request failed: ${payload.errors.map((error) => error.message).join("; ")}`,
     );
   }
-  assert(payload.data, "GitHub GraphQL response data is missing.");
+  assert(
+    typeof payload.data === "object" && payload.data !== null && !Array.isArray(payload.data),
+    "GitHub GraphQL response data is missing or not an object.",
+  );
   return payload.data;
 }
 

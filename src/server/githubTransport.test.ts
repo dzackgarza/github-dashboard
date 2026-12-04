@@ -44,7 +44,12 @@ it("does not accept HTTP, partial GraphQL, or missing-data failures", async () =
       }),
     ),
   ).rejects.toThrow("GraphQL failed");
-  await expect(readGraphqlData(Response.json({}))).rejects.toThrow(
-    "GitHub GraphQL response data is missing",
-  );
+  for (const data of [undefined, null, false, 0, "", [], "not an object"]) {
+    await expect(readGraphqlData(Response.json({ data }))).rejects.toThrow(
+      "GitHub GraphQL response data is missing",
+    );
+  }
+  await expect(readGraphqlData(Response.json({ data: { repository: null } }))).resolves.toEqual({
+    repository: null,
+  });
 });
