@@ -121,7 +121,13 @@ export const PullRequestSchema = IssueSchema.extend({
 export const PullRequestDetailSchema = PullRequestSchema.extend({
   ci_status: CIStatusSchema,
   diff: z.array(DiffFileSchema),
+  is_draft: z.boolean(),
+  closing_issues: z.array(ActiveWorkIssueSchema),
+  closing_issue_claims_unverified: z.array(z.url()),
+  review_threads_truncated: z.boolean(),
+  qc_health: QCHealthSchema,
 });
+export type PullRequestDetail = z.infer<typeof PullRequestDetailSchema>;
 export const RepoSchema = z.object({
   id: z.number().int(),
   name: z.string(),

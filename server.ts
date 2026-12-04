@@ -4,6 +4,7 @@ import type { Request, Response, NextFunction, RequestHandler } from "express";
 import dotenv from "dotenv";
 import { createServer as createViteServer } from "vite";
 import pMap from "p-map";
+import * as z from "zod";
 import type { SecurityClassState } from "./src/types";
 import { applyConditionalEtag, cacheResponse, type GithubCacheEntry, synchronizeRepoLists } from "./src/server/githubCache";
 import { compareRepositoryActivity, latestCommitTimestamp, recordIndexSync } from "./src/server/githubRepoActivity";
@@ -597,12 +598,40 @@ function mapGraphQLCheckState(state: string | null | undefined): "success" | "fa
   return "unknown";
 }
 
+const CheckRunPageSchema = z.object({
+  total_count: z.number().int().nonnegative(),
+  check_runs: z.array(z.object({
+    id: z.number().int().positive(),
+    name: z.string(),
+    status: z.string(),
+    conclusion: z.string().nullable(),
+    output: z.object({
+      title: z.string().nullish().transform((value) => value ?? undefined),
+      summary: z.string().nullish().transform((value) => value ?? undefined),
+      text: z.string().nullish().transform((value) => value ?? undefined),
+    }).nullish().transform((value) => value ?? undefined),
+  })),
+});
+
 async function fetchCheckRunsForSha(fullName: string, sha: string): Promise<CheckRunOutput[]> {
-  const { data, status } = await githubFetch<{ check_runs?: CheckRunOutput[] }>(`/repos/${fullName}/commits/${sha}/check-runs?per_page=100`);
-  if (status !== 200) {
-    throw new Error(`GitHub check runs request failed for ${fullName}@${sha} with status ${status}.`);
+  const readPage = async (page: number) => {
+    const { data, status } = await githubFetch<unknown>(`/repos/${fullName}/commits/${sha}/check-runs?per_page=100&page=${page}&filter=latest`);
+    if (status !== 200) throw new Error(`GitHub check runs request failed for ${fullName}@${sha} with status ${status}.`);
+    return CheckRunPageSchema.parse(data);
+  };
+  const first = await readPage(1);
+  const runs = new Map(first.check_runs.map((run) => [run.id, run]));
+  assert(runs.size === first.check_runs.length, "Duplicate GitHub check run in first page.");
+  for (let page = 2; page <= Math.ceil(first.total_count / 100); page += 1) {
+    const next = await readPage(page);
+    assert(next.total_count === first.total_count, "GitHub check-run count changed during pagination.");
+    for (const run of next.check_runs) {
+      assert(!runs.has(run.id), "Duplicate GitHub check run in paginated response.");
+      runs.set(run.id, run);
+    }
   }
-  return Array.isArray(data?.check_runs) ? data.check_runs : [];
+  assert(runs.size === first.total_count, "GitHub check-run pagination did not return the reported count.");
+  return [...runs.values()];
 }
 
 async function fetchRepositoryActiveWork(owner: string, repo: string) {
@@ -1089,6 +1118,125 @@ async function loadPrCiStatus(fullName: string, repoId: number, headSha: string)
 }
 
 
+const DetailIssueSchema = z.object({
+  number: z.number().int().positive(),
+  title: z.string(),
+  state: z.enum(["OPEN", "CLOSED"]),
+  url: z.url(),
+});
+const DetailControlSchema = z.object({
+  repository: z.object({
+    pullRequest: z.object({
+      headRefOid: z.string(),
+      isDraft: z.boolean(),
+      closingIssuesReferences: z.object({
+        nodes: z.array(DetailIssueSchema),
+        pageInfo: z.object({ hasNextPage: z.boolean(), endCursor: z.string().nullable() }),
+      }),
+      reviewThreads: z.object({ pageInfo: z.object({ hasNextPage: z.boolean() }) }),
+    }),
+  }),
+});
+
+async function loadPrControl(fullName: string, pr: PRFromApi) {
+  const [owner, repo] = fullName.split("/");
+  const query = `query PullRequestControlPlane($owner: String!, $repo: String!, $number: Int!, $after: String) {
+    repository(owner: $owner, name: $repo) {
+      pullRequest(number: $number) {
+        headRefOid isDraft
+        closingIssuesReferences(first: 100, after: $after) {
+          nodes { number title state url }
+          pageInfo { hasNextPage endCursor }
+        }
+        reviewThreads(first: 100) { pageInfo { hasNextPage } }
+      }
+    }
+  }`;
+  const readPage = async (after: string | null) => {
+    const data = DetailControlSchema.parse(
+      await githubGraphql<unknown>(query, { owner, repo, number: pr.number, after }),
+    );
+    const result = data.repository.pullRequest;
+    assert(result.headRefOid === pr.head.sha, "PR head changed during detail observation.");
+    return result;
+  };
+  const first = await readPage(null);
+  const claims = new Map(first.closingIssuesReferences.nodes.map((issue) => [issue.url, issue]));
+  assert(
+    claims.size === first.closingIssuesReferences.nodes.length,
+    "Duplicate closing issue in GitHub response.",
+  );
+  const cursors = new Set<string>();
+  let page = first.closingIssuesReferences.pageInfo;
+  while (page.hasNextPage) {
+    const cursor = page.endCursor;
+    assert(cursor !== null && !cursors.has(cursor), "Invalid closing-issue pagination cursor.");
+    cursors.add(cursor);
+    const next = await readPage(cursor);
+    assert(
+      next.isDraft === first.isDraft &&
+        next.reviewThreads.pageInfo.hasNextPage === first.reviewThreads.pageInfo.hasNextPage,
+      "PR control metadata changed during pagination.",
+    );
+    for (const issue of next.closingIssuesReferences.nodes) {
+      assert(!claims.has(issue.url), "Duplicate closing issue in paginated GitHub response.");
+      claims.set(issue.url, issue);
+    }
+    page = next.closingIssuesReferences.pageInfo;
+  }
+  const unverified: string[] = [];
+  for (const ref of extractClosingIssueReferences(pr.body ?? "", fullName)) {
+    if (ref.owner !== owner || ref.repo !== repo) continue;
+    const url = `https://github.com/${fullName}/issues/${ref.number}`;
+    if (claims.has(url)) continue;
+    const response = await githubFetch<IssueFromApi>(`/repos/${fullName}/issues/${ref.number}`);
+    const issue = response.data;
+    if (!fetchSucceeded(response) || !issue || issue.pull_request !== undefined) {
+      unverified.push(url);
+      continue;
+    }
+    const parsed = DetailIssueSchema.safeParse({
+      number: issue.number,
+      title: issue.title,
+      state: issue.state === "open" ? "OPEN" : issue.state === "closed" ? "CLOSED" : undefined,
+      url: issue.html_url,
+    });
+    if (!parsed.success || parsed.data.number !== ref.number || parsed.data.url !== url) {
+      unverified.push(url);
+      continue;
+    }
+    claims.set(url, parsed.data);
+  }
+  return {
+    is_draft: first.isDraft,
+    closing_issues: [...claims.values()],
+    closing_issue_claims_unverified: unverified,
+    review_threads_truncated: first.reviewThreads.pageInfo.hasNextPage,
+  };
+}
+
+async function loadPrQCHealth(fullName: string, headSha: string): Promise<QCHealth> {
+  let checkout: LocalCheckoutStatus | null = null;
+  try {
+    checkout = matchCheckout(getLocalCheckoutInventory(), fullName);
+  } catch (error) {
+    addLog(
+      fullName,
+      "ERROR",
+      `Local checkout inventory unavailable for PR detail: ${error instanceof Error ? error.message : String(error)}`,
+    );
+  }
+  try {
+    const checkRuns = checkout === null ? await fetchCheckRunsForSha(fullName, headSha) : [];
+    return resolveQCHealthForProjection(fullName, checkout, checkRuns);
+  } catch (error) {
+    return unavailableQCHealth(
+      fullName,
+      `QC doctor observation failed: ${error instanceof Error ? error.message : String(error)}`,
+    );
+  }
+}
+
 function buildPrDetailPayload(prNumber: number, pr: PRFromApi, prFiles: DiffFileFromApi[], ciStatus: PrCiStatus) {
   const diff = prFiles.map((file) => ({
     file: file.filename,
@@ -1154,7 +1302,15 @@ app.get("/api/github/repos/:owner/:repo/prs/:number/details", asyncHandler(async
   }
 
   const prFiles = requireArray<DiffFileFromApi>(filesRes.data, "PR file list must be an array.");
-  return res.json(buildPrDetailPayload(Number(number), prDetailsRes.data, prFiles, ciStatus));
+  const [control, qcHealth] = await Promise.all([
+    loadPrControl(fullName, prDetailsRes.data),
+    loadPrQCHealth(fullName, headSha),
+  ]);
+  return res.json({
+    ...buildPrDetailPayload(prNumber, prDetailsRes.data, prFiles, ciStatus),
+    ...control,
+    qc_health: qcHealth,
+  });
 }));
 
 app.get("/api/github/projects", asyncHandler(async (_req, res) => {

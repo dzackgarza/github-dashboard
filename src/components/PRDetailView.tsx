@@ -20,6 +20,7 @@ import {
   type CommentLoadResult,
   CommentSchema,
   type PRReviewThread,
+  type PullRequestDetail,
   PullRequestDetailSchema,
   ReviewThreadSchema,
   readCommentsResult,
@@ -47,7 +48,7 @@ export default function PRDetailView({ owner, repoName, pr, onRefreshItem }: PRD
 
   const [activeSubTab, setActiveSubTab] = useState<"conversation" | "diff">("conversation");
 
-  const [prDetail, setPrDetail] = useState<PullRequest | null>(null);
+  const [prDetail, setPrDetail] = useState<PullRequestDetail | null>(null);
   const [loading, setLoading] = useState(true);
   const [prDetailError, setPrDetailError] = useState<string | null>(null);
 
@@ -59,7 +60,7 @@ export default function PRDetailView({ owner, repoName, pr, onRefreshItem }: PRD
   const [postCommentError, setPostCommentError] = useState<string | null>(null);
 
   const [reviewThreads, setReviewThreads] = useState<PRReviewThread[]>([]);
-  const [loadingReviewThreads, setLoadingReviewThreads] = useState(false);
+  const [loadingReviewThreads, setLoadingReviewThreads] = useState(true);
   const [resolvingThreadId, setResolvingThreadId] = useState<string | null>(null);
   const [reviewThreadsError, setReviewThreadsError] = useState<string | null>(null);
 
@@ -101,6 +102,7 @@ export default function PRDetailView({ owner, repoName, pr, onRefreshItem }: PRD
 
   const fetchReviewThreads = useCallback(async () => {
     setLoadingReviewThreads(true);
+    setReviewThreads([]);
     setReviewThreadsError(null);
     try {
       const res = await fetch(
@@ -182,8 +184,8 @@ export default function PRDetailView({ owner, repoName, pr, onRefreshItem }: PRD
   const fileDiffs = prDetail?.diff || [];
   const ciStatus = prDetail?.ci_status;
   const ciState = ciStatus?.state;
-  const closingIssues = prDetail?.closing_issues || [];
-  const qcHealth = prDetail?.qc_health || null;
+  const closingIssues = prDetail?.closing_issues;
+  const qcHealth = prDetail?.qc_health;
 
   const qcClassName = (status?: string) => {
     if (status === "current" || status === "intentional_exception") {
@@ -262,6 +264,15 @@ export default function PRDetailView({ owner, repoName, pr, onRefreshItem }: PRD
           </span>
 
           <CIStatusBadge state={ciState} loading={loading} />
+          <span data-testid="pr-draft-status" className="text-gray-400">
+            {prDetail
+              ? prDetail.is_draft
+                ? "Draft"
+                : "Not a draft"
+              : loading
+                ? "Loading draft status"
+                : "Draft status unavailable"}
+          </span>
           {repoProjects.map((project) => (
             <button
               key={project.id}
@@ -572,12 +583,15 @@ export default function PRDetailView({ owner, repoName, pr, onRefreshItem }: PRD
                     <span>Claimed Issue Work</span>
                   </span>
                   <div className="bg-[#1b1b1c] p-2.5 rounded border border-gray-800/60 text-[10.5px] font-mono space-y-2">
-                    {closingIssues.length === 0 ? (
+                    {closingIssues === undefined ? (
+                      <div className="text-gray-500">Closing issue claims unavailable.</div>
+                    ) : closingIssues.length === 0 &&
+                      prDetail?.closing_issue_claims_unverified.length === 0 ? (
                       <div className="text-gray-500">No closing issue claims found.</div>
                     ) : (
                       closingIssues.map((issue) => (
                         <a
-                          key={issue.number}
+                          key={issue.url}
                           href={issue.url}
                           target="_blank"
                           rel="noreferrer"
@@ -587,6 +601,17 @@ export default function PRDetailView({ owner, repoName, pr, onRefreshItem }: PRD
                         </a>
                       ))
                     )}
+                    {prDetail?.closing_issue_claims_unverified.map((url) => (
+                      <a
+                        key={url}
+                        href={url}
+                        target="_blank"
+                        rel="noreferrer"
+                        className="block text-amber-400 break-words"
+                      >
+                        Unverified issue claim: {url}
+                      </a>
+                    ))}
                   </div>
                 </div>
 
@@ -696,14 +721,22 @@ export default function PRDetailView({ owner, repoName, pr, onRefreshItem }: PRD
                   </span>
                   <div className="bg-[#1b1b1c] p-2.5 rounded border border-[#3e3e3e]/40 text-[10.5px] font-mono text-gray-400">
                     <div className="space-y-2">
-                      <div className="flex items-center gap-2">
-                        <span
-                          className={`w-2 h-2 rounded-full ${unresolvedReviewThreadCount > 0 ? "bg-amber-500" : "bg-emerald-500"}`}
-                        />
-                        <span>
-                          {unresolvedReviewThreadCount} outstanding discussion threads remaining
-                        </span>
-                      </div>
+                      {!loadingReviewThreads && reviewThreadsError === null && (
+                        <div className="flex items-center gap-2">
+                          <span
+                            className={`w-2 h-2 rounded-full ${unresolvedReviewThreadCount > 0 || prDetail?.review_threads_truncated ? "bg-amber-500" : "bg-emerald-500"}`}
+                          />
+                          <span>
+                            {prDetail?.review_threads_truncated ? "At least " : ""}
+                            {unresolvedReviewThreadCount} outstanding discussion threads remaining
+                          </span>
+                        </div>
+                      )}
+                      {prDetail?.review_threads_truncated && (
+                        <div className="text-amber-400">
+                          Review thread list is truncated after the first 100 threads.
+                        </div>
+                      )}
 
                       {reviewThreadsError !== null && (
                         <div className="text-red-400">{reviewThreadsError}</div>
@@ -714,8 +747,12 @@ export default function PRDetailView({ owner, repoName, pr, onRefreshItem }: PRD
                           <Loader2 className="animate-spin text-gray-500" size={12} />
                           <span>Loading unresolved threads...</span>
                         </div>
-                      ) : unresolvedReviewThreadCount === 0 ? (
-                        <div className="text-gray-500">No unresolved review threads found.</div>
+                      ) : reviewThreadsError !== null ? null : unresolvedReviewThreadCount === 0 ? (
+                        <div className="text-gray-500">
+                          {prDetail?.review_threads_truncated
+                            ? "No unresolved threads in the loaded page."
+                            : "No unresolved review threads found."}
+                        </div>
                       ) : (
                         <div className="space-y-2 overflow-y-auto max-h-56 pr-1">
                           {reviewThreads.map((thread) => (

@@ -10,7 +10,12 @@ import {
   type Page,
   test,
 } from "@playwright/test";
-import { ConfigResponseSchema, IssueSchema, PullRequestSchema } from "../../src/lib/githubPayload";
+import {
+  ConfigResponseSchema,
+  IssueSchema,
+  PullRequestDetailSchema,
+  PullRequestSchema,
+} from "../../src/lib/githubPayload";
 import { normalizeProjectTopicName } from "../../src/utils/projectTopics";
 import { type LivePrTruth, readLivePrTelemetry } from "./github-telemetry-truth";
 
@@ -2687,7 +2692,7 @@ test("PR detail preserves live GitHub issue claims, draft, truncation and QC pro
   const { fullName, number } = selection;
   const response = await request.get(`/api/github/repos/${fullName}/prs/${number}/details`);
   assertResponseOk(response, "Live PR detail control-plane projection");
-  const details = await response.json();
+  const details = PullRequestDetailSchema.parse(await response.json());
   expect(details.is_draft).toBe(truth.isDraft);
   expect(details.review_threads_truncated).toBe(truth.reviewThreads.pageInfo.hasNextPage);
   expect(details.closing_issues).toEqual(
@@ -2712,6 +2717,6 @@ test("PR detail preserves live GitHub issue claims, draft, truncation and QC pro
   }
   await expect(sidebar.getByText(details.qc_health.global_status, { exact: true })).toBeVisible();
   await expect(page.getByTestId("pr-draft-status")).toHaveText(
-    truth.isDraft ? "Draft" : "Ready for review",
+    truth.isDraft ? "Draft" : "Not a draft",
   );
 });
