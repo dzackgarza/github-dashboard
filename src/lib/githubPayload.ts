@@ -277,3 +277,19 @@ export async function readPayload<T>(response: Response, schema: z.ZodType<T>): 
   }
   return result.data;
 }
+
+export async function readCommentsResult(
+  request: Promise<Response>,
+): Promise<{ comments: Comment[] } | { error: string }> {
+  try {
+    const response = await request;
+    if (!response.ok) {
+      throw new Error(`Comments endpoint failed with ${response.status}`);
+    }
+    return { comments: await readPayload(response, z.array(CommentSchema)) };
+  } catch (err) {
+    return {
+      error: `Failed to load comments: ${err instanceof Error ? err.message : String(err)}`,
+    };
+  }
+}

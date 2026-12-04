@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
+import { randomUUID } from "node:crypto";
 import { realpathSync } from "node:fs";
 import {
   type APIRequestContext,
@@ -130,6 +131,7 @@ interface LabeledItemSelection extends OpenItemSelection {
 interface ReposResponse {
   repos: Repo[];
   projectTags: ProjectTag[];
+  syncTimestamps: Record<string, string>;
 }
 
 interface GitHubRepoDetails {
@@ -1794,13 +1796,7 @@ test("issue detail panel surfaces a distinguishable error when the single-item l
   }
 
   await page.route(/\/api\/github\/repos\/[^/]+\/[^/]+\/issues\/\d+$/, async (route) => {
-    await route.fulfill({
-      status: 500,
-      contentType: "application/json",
-      body: JSON.stringify({
-        error: "Injected single-issue failure for distinguishable-error proof.",
-      }),
-    });
+    await route.abort("failed");
   });
 
   await page.goto("/", { waitUntil: "domcontentloaded" });
@@ -1834,13 +1830,7 @@ test("PR detail panel surfaces a distinguishable error when the single-item load
   }
 
   await page.route(/\/api\/github\/repos\/[^/]+\/[^/]+\/prs\/\d+$/, async (route) => {
-    await route.fulfill({
-      status: 500,
-      contentType: "application/json",
-      body: JSON.stringify({
-        error: "Injected single-PR failure for distinguishable-error proof.",
-      }),
-    });
+    await route.abort("failed");
   });
 
   await page.goto("/", { waitUntil: "domcontentloaded" });
@@ -1850,6 +1840,323 @@ test("PR detail panel surfaces a distinguishable error when the single-item load
   await expect(failureNotice).toBeVisible();
   await expect(failureNotice).toHaveCSS("color", "oklch(0.704 0.191 22.216)");
 });
+
+async function ownedDashboardRepo(request: APIRequestContext): Promise<Repo> {
+  const config = await request.get("/api/github/config");
+  assertResponseOk(config, "Live GitHub config");
+  const data = ConfigResponseSchema.parse(await config.json());
+  assert(data.user, "Live GitHub account is required");
+  const repos = await request.get("/api/github/repos");
+  assertResponseOk(repos, "Live GitHub repository index");
+  const repo = ((await repos.json()) as ReposResponse).repos.find(
+    (candidate) => candidate.full_name === `${data.user?.login}/github-dashboard`,
+  );
+  assert(repo, "The owner-controlled dashboard repository must be indexed");
+  return repo;
+}
+
+async function listLiveItemNumbers(
+  request: APIRequestContext,
+  fullName: string,
+  kind: "issues" | "prs",
+) {
+  const response = await request.get(
+    `https://api.github.com/repos/${fullName}/${kind === "prs" ? "pulls" : "issues"}?state=open&per_page=50`,
+    { headers: githubApiHeaders() },
+  );
+  assertResponseOk(response, `Independent GitHub ${kind} list for ${fullName}`);
+  const items = (await response.json()) as { number: number; pull_request?: unknown }[];
+  return {
+    numbers: items
+      .filter((item) => kind === "prs" || item.pull_request === undefined)
+      .map((item) => item.number),
+    etag: response.headers().etag,
+    url: response.url(),
+  };
+}
+
+test("live synchronization and list routes share the conditional cache and advance successful sync time", async ({
+  request,
+}) => {
+  const repo = await ownedDashboardRepo(request);
+  const root = `/api/github/repos/${repo.full_name}`;
+  const before = await request.post(`${root}/sync`);
+  assertResponseOk(before, "First live repository synchronization");
+  const first = (await before.json()) as { success: boolean; lastSynced: string };
+  expect(first.success).toBe(true);
+  for (const kind of ["issues", "prs"] as const) {
+    const truth = await listLiveItemNumbers(request, repo.full_name, kind);
+    const list = await request.get(`${root}/${kind}`);
+    assertResponseOk(list, `Live dashboard ${kind} list`);
+    expect(((await list.json()) as { number: number }[]).map((item) => item.number)).toEqual(
+      truth.numbers,
+    );
+    assert(truth.etag, `GitHub ${kind} list must supply an ETag for the conditional witness`);
+    const conditional = await request.get(truth.url, {
+      headers: { ...githubApiHeaders(), "If-None-Match": truth.etag },
+    });
+    expect(conditional.status(), `Unchanged live GitHub ${kind} conditional response`).toBe(304);
+  }
+  const after = await request.post(`${root}/sync`);
+  assertResponseOk(after, "Second live repository synchronization");
+  const second = (await after.json()) as { success: boolean; lastSynced: string };
+  expect(second.success).toBe(true);
+  expect(Date.parse(second.lastSynced)).toBeGreaterThan(Date.parse(first.lastSynced));
+  const logs = await request.get("/api/github/sync-logs");
+  assertResponseOk(logs, "Live synchronization logs");
+  const entries = (await logs.json()) as { repo: string; type: string; message: string }[];
+  expect(
+    entries
+      .filter((entry) => entry.repo === repo.full_name && entry.type === "304_HIT")
+      .map((entry) => entry.message),
+  ).toEqual(
+    expect.arrayContaining([
+      expect.stringContaining("Issues"),
+      expect.stringContaining("Pull requests"),
+    ]),
+  );
+  const missing = `${repo.full_name.split("/")[0]}/dashboard-missing-${randomUUID()}`;
+  const failed = await request.post(`/api/github/repos/${missing}/sync`);
+  expect(failed.status()).toBe(404);
+  expect(await failed.json()).not.toHaveProperty("success");
+  expect(await failed.json()).not.toHaveProperty("lastSynced");
+  const index = await request.get("/api/github/repos");
+  assertResponseOk(index, "Repository index after failed sync");
+  expect(((await index.json()) as ReposResponse).syncTimestamps[missing]).toBeUndefined();
+  const missingBranches = await request.get(`/api/github/repos/${missing}/branches`);
+  expect(missingBranches.status()).toBe(500);
+  expect(await missingBranches.json()).toEqual({
+    error: expect.stringContaining("GitHub GraphQL request failed"),
+  });
+});
+
+interface ThreadTruth {
+  id: string;
+  isResolved: boolean;
+  isOutdated: boolean;
+  path: string;
+  line: number | null;
+  startLine: number | null;
+}
+
+async function liveReviewThreads(request: APIRequestContext, selection: OpenPRSelection) {
+  const response = await request.post("https://api.github.com/graphql", {
+    headers: githubApiHeaders(),
+    data: {
+      query: `query($owner:String!,$name:String!,$number:Int!){repository(owner:$owner,name:$name){pullRequest(number:$number){reviewThreads(first:100){totalCount nodes{id isResolved isOutdated path line startLine}}}}}`,
+      variables: { owner: selection.owner, name: selection.name, number: selection.number },
+    },
+  });
+  assertResponseOk(response, "Independent live GitHub review threads");
+  const body = (await response.json()) as {
+    errors?: unknown[];
+    data?: {
+      repository: { pullRequest: { reviewThreads: { totalCount: number; nodes: ThreadTruth[] } } };
+    };
+  };
+  expect(body.errors).toBeUndefined();
+  const truth = body.data?.repository.pullRequest.reviewThreads;
+  assert(truth, "GitHub must expose review threads");
+  expect(truth.nodes.length).toBe(truth.totalCount);
+  return truth.nodes
+    .filter((thread) => !thread.isResolved)
+    .map(({ isResolved: _resolved, ...thread }) => thread);
+}
+
+test("live review-thread projection distinguishes review-comment totals from unresolved discussions", async ({
+  page,
+  request,
+}) => {
+  const remaining = new Set(["resolved-with-comments", "unresolved"]);
+  for await (const selection of liveOpenPullRequests(request)) {
+    const threads = await liveReviewThreads(request, selection);
+    const response = await request.get(
+      `/api/github/repos/${selection.fullName}/prs/${selection.number}/review-threads`,
+    );
+    assertResponseOk(
+      response,
+      `Live thread projection for ${selection.fullName}#${selection.number}`,
+    );
+    const actual = (await response.json()) as (Omit<ThreadTruth, "isResolved"> & {
+      latestComment: unknown;
+    })[];
+    expect(actual.map(({ latestComment: _comment, ...thread }) => thread)).toEqual(threads);
+    const truth = await provePrTelemetry(request, selection);
+    if (truth.kind !== "available") {
+      continue;
+    }
+    const witness =
+      threads.length > 0
+        ? "unresolved"
+        : truth.reviewCommentCount > 0
+          ? "resolved-with-comments"
+          : null;
+    if (witness === null || !remaining.has(witness)) {
+      continue;
+    }
+    await page.goto("/", { waitUntil: "domcontentloaded" });
+    await openPullRequestPanel(page, selection);
+    await expect(
+      page.getByText(`${threads.length} outstanding discussion threads remaining`),
+    ).toBeVisible();
+    for (const thread of threads) {
+      await expect(page.getByText(thread.path, { exact: true }).first()).toBeVisible();
+    }
+    remaining.delete(witness);
+    if (remaining.size === 0) {
+      break;
+    }
+  }
+  expect(
+    [...remaining],
+    "Live GitHub review threads must supply distinct resolved and unresolved witnesses",
+  ).toEqual([]);
+});
+
+async function ownedCommentTarget(request: APIRequestContext, kind: "issues" | "prs") {
+  const dashboard = await ownedDashboardRepo(request);
+  const owner = dashboard.full_name.split("/")[0];
+  const index = await request.get("/api/github/repos");
+  assertResponseOk(index, "Live owner-controlled repository index");
+  const candidates = [
+    dashboard,
+    ...((await index.json()) as ReposResponse).repos.filter(
+      (repo) => repo.full_name.startsWith(`${owner}/`) && repo.full_name !== dashboard.full_name,
+    ),
+  ];
+  for (const repo of candidates) {
+    const response = await request.get(`/api/github/repos/${repo.full_name}/${kind}`);
+    assertResponseOk(response, `Owner-controlled ${kind} list for ${repo.full_name}`);
+    const item = ((await response.json()) as ApiPullRequest[]).find(
+      (candidate) => candidate.user.login === owner,
+    );
+    if (item !== undefined) return itemSelectionFrom(repo, item);
+  }
+  throw new Error(`An owner-authored live ${kind} target is required`);
+}
+
+async function openLiveCommentTarget(
+  page: Page,
+  target: OpenItemSelection,
+  kind: "issues" | "prs",
+) {
+  await page.goto("/", { waitUntil: "domcontentloaded" });
+  if (kind === "prs") {
+    await openPullRequestPanel(page, target);
+    return;
+  }
+  await page.getByRole("button", { name: /^Repos \d+/ }).click();
+  const repoId = normalizedRepoTestId(target.fullName);
+  await page.getByTestId(`sidebar-repo-${repoId}`).click({ position: { x: 8, y: 8 } });
+  await page.getByTestId(`sidebar-subfolder-${repoId}-issues`).click();
+  await page.getByTestId(`sidebar-issue-${repoId}-${target.number}`).first().click();
+}
+
+async function removeLiveTestComment(
+  request: APIRequestContext,
+  target: OpenItemSelection,
+  body: string,
+  id: number | undefined,
+) {
+  if (id === undefined) {
+    for (let page = 1; ; page += 1) {
+      const response = await request.get(
+        `https://api.github.com/repos/${target.fullName}/issues/${target.number}/comments?per_page=100&page=${page}`,
+        { headers: githubApiHeaders() },
+      );
+      assertResponseOk(response, "Cleanup lookup for temporary live integration comment");
+      const comments = (await response.json()) as { id: number; body: string }[];
+      id = comments.find((comment) => comment.body === body)?.id;
+      if (id !== undefined || comments.length < 100) break;
+    }
+  }
+  if (id !== undefined) {
+    const deleted = await request.delete(
+      `https://api.github.com/repos/${target.fullName}/issues/comments/${id}`,
+      { headers: githubApiHeaders() },
+    );
+    expect(deleted.status(), "Remove the temporary integration comment").toBe(204);
+  }
+}
+
+for (const kind of ["issues", "prs"] as const) {
+  test(`live ${kind} refresh failure is visible after an actual GitHub comment succeeds`, async ({
+    page,
+    request,
+  }) => {
+    const target = await ownedCommentTarget(request, kind);
+    const path = `/api/github/repos/${target.fullName}/${kind}/${target.number}`;
+    const commentPath = `/api/github/repos/${target.fullName}/issues/${target.number}/comments`;
+    const body = `Temporary dashboard integration proof ${randomUUID()} (automatically deleted).`;
+    let commentId: number | undefined;
+    let failRefresh = false;
+    await page.route(`**${path}`, async (route) => {
+      if (failRefresh && route.request().method() === "GET") {
+        await route.abort("failed");
+      } else {
+        await route.continue();
+      }
+    });
+    try {
+      const initial = page.waitForResponse(
+        (response) =>
+          new URL(response.url()).pathname === path && response.request().method() === "GET",
+      );
+      await openLiveCommentTarget(page, target, kind);
+      expect((await initial).status(), "Initial live item load").toBe(200);
+      const input = page.getByPlaceholder(
+        kind === "issues" ? /Write a markdown comment/ : /Type commentary here/,
+      );
+      await input.fill(body);
+      failRefresh = true;
+      const posted = page.waitForResponse(
+        (response) =>
+          new URL(response.url()).pathname === commentPath &&
+          response.request().method() === "POST",
+      );
+      await page
+        .getByRole("button", {
+          name: kind === "issues" ? "Comment" : "Post comment review",
+          exact: true,
+        })
+        .click();
+      const response = await posted;
+      expect(response.status()).toBe(200);
+      const comment = (await response.json()) as { id: number; body: string };
+      commentId = comment.id;
+      const github = await request.get(
+        `https://api.github.com/repos/${target.fullName}/issues/comments/${commentId}`,
+        { headers: githubApiHeaders() },
+      );
+      assertResponseOk(github, "Independent proof that GitHub stored the submitted comment");
+      expect((await github.json()).body).toBe(body);
+      await expect(
+        page.getByText(
+          kind === "issues"
+            ? `Failed to refresh issue #${target.number}`
+            : `Failed to refresh pull request #${target.number}`,
+        ),
+      ).toBeVisible();
+    } finally {
+      await removeLiveTestComment(request, target, body, commentId);
+    }
+  });
+
+  test(`live ${kind} detail reports an actual comment transport failure`, async ({
+    page,
+    request,
+  }) => {
+    const target = await ownedCommentTarget(request, kind);
+    await page.route(
+      `**/api/github/repos/${target.fullName}/issues/${target.number}/comments`,
+      async (route) => {
+        await route.abort("failed");
+      },
+    );
+    await openLiveCommentTarget(page, target, kind);
+    await expect(page.getByText(/Failed to load comments:/)).toBeVisible();
+  });
+}
 
 test("rapid repo project assignments settle to server-canonical project state", async ({
   page,

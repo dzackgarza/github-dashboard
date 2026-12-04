@@ -9,9 +9,8 @@ import {
   User as UserIcon,
 } from "lucide-react";
 import React, { useCallback, useEffect, useState } from "react";
-import * as z from "zod";
 import { useWorkspace } from "../context/WorkspaceContext";
-import { CommentSchema, readPayload } from "../lib/githubPayload";
+import { CommentSchema, readCommentsResult, readPayload } from "../lib/githubPayload";
 import type { Comment, Issue } from "../types";
 import MarkdownViewer from "./MarkdownViewer";
 import { WorkspaceBreadcrumbs } from "./WorkspacePrimitives";
@@ -44,17 +43,14 @@ export default function IssueDetailView({
     setLoadingComments(true);
     setCommentsError(null);
     try {
-      const res = await fetch(
-        `/api/github/repos/${owner}/${repoName}/issues/${issue.number}/comments`,
+      const result = await readCommentsResult(
+        fetch(`/api/github/repos/${owner}/${repoName}/issues/${issue.number}/comments`),
       );
-      if (!res.ok) {
-        throw new Error(`Comments endpoint failed with ${res.status}`);
+      if ("error" in result) {
+        setCommentsError(result.error);
+      } else {
+        setComments(result.comments);
       }
-      setComments(await readPayload(res, z.array(CommentSchema)));
-    } catch (err) {
-      setCommentsError(
-        `Failed to load comments: ${err instanceof Error ? err.message : String(err)}`,
-      );
     } finally {
       setLoadingComments(false);
     }

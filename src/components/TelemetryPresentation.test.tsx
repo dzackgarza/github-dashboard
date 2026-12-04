@@ -1,6 +1,7 @@
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 import type { SecurityAlerts } from "../types";
+import { CIRunLabel, CIStatusBadge } from "./CheckSuitePresentation";
 import ReviewThreadLocation from "./ReviewThreadLocation";
 import SecurityAlertsPanel from "./SecurityAlertsPanel";
 import { CommentCount } from "./WorkspacePrimitives";
@@ -59,3 +60,33 @@ describe("telemetry presentation", () => {
     );
   });
 });
+
+it.each([
+  {
+    state: "failure",
+    name: "CI",
+    status: "completed",
+    conclusion: "timed_out",
+    expected: "timed_out",
+  },
+  {
+    state: "pending",
+    name: "CI",
+    status: "in_progress",
+    conclusion: undefined,
+    expected: "in_progress",
+  },
+  { state: "success", name: null, status: "completed", conclusion: "neutral", expected: "neutral" },
+] as const)(
+  "displays the actual $state badge and $expected suite outcome",
+  ({ state, name, status, conclusion, expected }) => {
+    expect(renderToStaticMarkup(<CIStatusBadge state={state} loading={false} />)).toContain(
+      `CI Status: ${state.toUpperCase()}`,
+    );
+    const html = renderToStaticMarkup(
+      <CIRunLabel run={{ name, status, conclusion, elapsed: "Active sync" }} />,
+    );
+    expect(html).toContain(name === null ? "Unattributed check suite" : name);
+    expect(html).toContain(expected);
+  },
+);

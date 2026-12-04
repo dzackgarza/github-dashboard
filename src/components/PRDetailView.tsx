@@ -3,7 +3,6 @@ import {
   ArrowRight,
   Calendar,
   CheckCircle,
-  Clock,
   Compass,
   ExternalLink,
   FileCode,
@@ -13,7 +12,6 @@ import {
   MessageSquare,
   ShieldCheck,
   Workflow,
-  XCircle,
 } from "lucide-react";
 import React, { useCallback, useEffect, useState } from "react";
 import { Panel, Group as PanelGroup, Separator as PanelResizeHandle } from "react-resizable-panels";
@@ -24,10 +22,12 @@ import {
   type PRReviewThread,
   PullRequestDetailSchema,
   ReviewThreadSchema,
+  readCommentsResult,
   readErrorMessage,
   readPayload,
 } from "../lib/githubPayload";
 import type { Comment, DiffFile, PullRequest } from "../types";
+import { CIRunLabel, CIStatusBadge } from "./CheckSuitePresentation";
 import MarkdownViewer from "./MarkdownViewer";
 import ReviewThreadLocation from "./ReviewThreadLocation";
 import SecurityAlertsPanel from "./SecurityAlertsPanel";
@@ -95,17 +95,14 @@ export default function PRDetailView({ owner, repoName, pr, onRefreshItem }: PRD
     setLoadingComments(true);
     setCommentsError(null);
     try {
-      const res = await fetch(
-        `/api/github/repos/${owner}/${repoName}/issues/${pr.number}/comments`,
+      const result = await readCommentsResult(
+        fetch(`/api/github/repos/${owner}/${repoName}/issues/${pr.number}/comments`),
       );
-      if (!res.ok) {
-        throw new Error(`Comments endpoint failed with ${res.status}`);
+      if ("error" in result) {
+        setCommentsError(result.error);
+      } else {
+        setComments(result.comments);
       }
-      setComments(await readPayload(res, z.array(CommentSchema)));
-    } catch (err) {
-      setCommentsError(
-        `Failed to load comments: ${err instanceof Error ? err.message : String(err)}`,
-      );
     } finally {
       setLoadingComments(false);
     }
@@ -273,32 +270,7 @@ export default function PRDetailView({ owner, repoName, pr, onRefreshItem }: PRD
             })}
           </span>
 
-          <div
-            className={`flex items-center gap-1 px-2.5 py-0.5 rounded border text-[11px] font-mono font-bold leading-tight ${
-              ciState === "success"
-                ? "bg-emerald-950/40 text-emerald-400 border-emerald-900"
-                : ciState === "failure"
-                  ? "bg-red-950/40 text-red-400 border-red-900"
-                  : "bg-amber-950/40 text-amber-400 border-amber-900"
-            }`}
-            title="Continuous Integration status summary"
-          >
-            {ciState === "success" ? (
-              <CheckCircle size={11} className="text-emerald-400" />
-            ) : ciState === "failure" ? (
-              <XCircle size={11} className="text-red-400" />
-            ) : (
-              <Clock size={11} className="animate-spin text-amber-400" />
-            )}
-            <span>
-              CI Status:{" "}
-              {ciState === undefined
-                ? loading
-                  ? "LOADING"
-                  : "UNAVAILABLE"
-                : ciState.toUpperCase()}
-            </span>
-          </div>
+          <CIStatusBadge state={ciState} loading={loading} />
           {repoProjects.map((project) => (
             <button
               key={project.id}
@@ -691,12 +663,7 @@ export default function PRDetailView({ owner, repoName, pr, onRefreshItem }: PRD
                                 ) : (
                                   <Activity size={12} className="text-gray-400 shrink-0" />
                                 )}
-                                <span className="break-words text-gray-300 font-medium font-mono text-[11px]">
-                                  {run.name === null ? "Unattributed check suite" : run.name}
-                                </span>
-                                <span className="text-[9.5px] font-mono text-gray-400">
-                                  {run.conclusion === undefined ? run.status : run.conclusion}
-                                </span>
+                                <CIRunLabel run={run} />
                               </div>
                               <span className="text-[9.5px] font-mono text-gray-500 shrink-0">
                                 {isExpanded ? "Hide" : "Tail"}
