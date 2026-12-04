@@ -54,7 +54,9 @@ class GitHubTruth {
     const visited = new Set([first.url()]);
     while (current.ok()) {
       const next = current.headers().link?.match(/<([^>]+)>;\s*rel="next"/)?.[1];
-      if (next === undefined) break;
+      if (next === undefined) {
+        break;
+      }
       assert(!visited.has(next), `GitHub repeated pagination URL ${next}`);
       visited.add(next);
       current = await this.get(next);
@@ -64,9 +66,15 @@ class GitHubTruth {
   }
 
   async explicitlyDisabled(response: APIResponse, scanner: Scanner): Promise<boolean> {
-    if (![403, 404].includes(response.status())) return false;
-    if (response.headers()["x-ratelimit-remaining"] === "0") return false;
-    if (response.headers()["retry-after"] !== undefined) return false;
+    if (![403, 404].includes(response.status())) {
+      return false;
+    }
+    if (response.headers()["x-ratelimit-remaining"] === "0") {
+      return false;
+    }
+    if (response.headers()["retry-after"] !== undefined) {
+      return false;
+    }
     const body = (await response.json()) as { message?: string };
     return body.message !== undefined && disabledEvidence[scanner].includes(body.message);
   }
@@ -79,7 +87,9 @@ class GitHubTruth {
     }
     const ids = new Set<number>();
     for (const response of await this.pages(first)) {
-      if (!response.ok()) return { kind: "unavailable", endpoint: path, status: response.status() };
+      if (!response.ok()) {
+        return { kind: "unavailable", endpoint: path, status: response.status() };
+      }
       const rows = (await response.json()) as { number: number }[];
       assert(Array.isArray(rows), `GitHub returned a non-array for ${path}`);
       for (const row of rows) {
@@ -99,7 +109,9 @@ class GitHubTruth {
     const runs: SuiteTruth[] = [];
     const ids = new Set<number>();
     for (const response of responses) {
-      if (!response.ok()) return { kind: "unavailable", endpoint: path, status: response.status() };
+      if (!response.ok()) {
+        return { kind: "unavailable", endpoint: path, status: response.status() };
+      }
       const body = (await response.json()) as {
         total_count: number;
         check_suites: {
@@ -119,7 +131,9 @@ class GitHubTruth {
           elapsed: "Active sync",
         });
       }
-      if (response === responses.at(-1)) assert.equal(ids.size, body.total_count);
+      if (response === responses.at(-1)) {
+        assert.equal(ids.size, body.total_count);
+      }
     }
     return runs;
   }
@@ -141,10 +155,18 @@ export async function readLivePrTelemetry(
     truth.scanner(repo, "secretScanning"),
     truth.suites(repo, pr.head.sha),
   ]);
-  if (dependabot.kind === "unavailable") return dependabot;
-  if (codeScanning.kind === "unavailable") return codeScanning;
-  if (secretScanning.kind === "unavailable") return secretScanning;
-  if (!Array.isArray(runs)) return runs;
+  if (dependabot.kind === "unavailable") {
+    return dependabot;
+  }
+  if (codeScanning.kind === "unavailable") {
+    return codeScanning;
+  }
+  if (secretScanning.kind === "unavailable") {
+    return secretScanning;
+  }
+  if (!Array.isArray(runs)) {
+    return runs;
+  }
   const scanners = [dependabot.state, codeScanning.state, secretScanning.state];
   const alerts = {
     dependabot: dependabot.state,

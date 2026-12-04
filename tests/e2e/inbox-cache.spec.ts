@@ -155,20 +155,6 @@ interface GitHubRepoTruth {
   archived: boolean;
 }
 
-type SecurityClassState = { configured: true; open: number } | { configured: false };
-
-interface PRDetailsResponse {
-  ci_status?: {
-    security_alerts?: {
-      dependabot: SecurityClassState;
-      codeScanning: SecurityClassState;
-      secretScanning: SecurityClassState;
-      totalOpen: number;
-    };
-    runs?: unknown[];
-  };
-}
-
 function parseTimestamp(label: string, value: string): number {
   const parsed = Date.parse(value);
   if (Number.isNaN(parsed)) {
@@ -899,8 +885,12 @@ async function discoverOpenPullRequest(
   requireAvailableDetails = false,
 ): Promise<OpenPRSelection | null> {
   for await (const selection of liveOpenPullRequests(request)) {
-    if (!requireAvailableDetails) return selection;
-    if ((await provePrTelemetry(request, selection)).kind === "available") return selection;
+    if (!requireAvailableDetails) {
+      return selection;
+    }
+    if ((await provePrTelemetry(request, selection)).kind === "available") {
+      return selection;
+    }
   }
   return null;
 }
@@ -1562,15 +1552,21 @@ function recordApiTelemetryWitnesses(remaining: Set<string>, truth: LivePrTruth)
     codeScanning: truth.alerts.codeScanning,
     secretScanning: truth.alerts.secretScanning,
   })) {
-    if (!state.configured) remaining.delete("disabled");
-    else if (state.open === 0) remaining.delete("zero");
-    else {
+    if (!state.configured) {
+      remaining.delete("disabled");
+    } else if (state.open === 0) {
+      remaining.delete("zero");
+    } else {
       remaining.delete("positive");
-      if (state.open > 100) remaining.delete("multipage");
+      if (state.open > 100) {
+        remaining.delete("multipage");
+      }
     }
   }
   remaining.delete(truth.state);
-  if (truth.runs.some((run) => run.conclusion === "success")) remaining.delete("completed-success");
+  if (truth.runs.some((run) => run.conclusion === "success")) {
+    remaining.delete("completed-success");
+  }
 }
 
 test("PR details endpoint agrees with live disabled, readable, unavailable and check suite telemetry", async ({
@@ -1588,7 +1584,9 @@ test("PR details endpoint agrees with live disabled, readable, unavailable and c
   ]);
   for await (const selection of liveOpenPullRequests(request)) {
     recordApiTelemetryWitnesses(remaining, await provePrTelemetry(request, selection));
-    if (remaining.size === 0) break;
+    if (remaining.size === 0) {
+      break;
+    }
   }
   expect([...remaining], "Live GitHub truth must supply every required telemetry witness").toEqual(
     [],
@@ -1677,13 +1675,20 @@ test("PR detail renders independent live security and CI states", async ({ page,
         truth.alerts.codeScanning,
         truth.alerts.secretScanning,
       ];
-      if (scanners.some((state) => !state.configured)) remaining.delete("disabled");
-      if (scanners.every((state) => state.configured && state.open === 0))
+      if (scanners.some((state) => !state.configured)) {
+        remaining.delete("disabled");
+      }
+      if (scanners.every((state) => state.configured && state.open === 0)) {
         remaining.delete("configured-zero");
+      }
       remaining.delete(truth.state);
     }
-    if (remaining.size < before) await assertLiveTelemetryPresentation(page, selection, truth);
-    if (remaining.size === 0) break;
+    if (remaining.size < before) {
+      await assertLiveTelemetryPresentation(page, selection, truth);
+    }
+    if (remaining.size === 0) {
+      break;
+    }
   }
   expect([...remaining], "Live GitHub must supply all required UI telemetry witnesses").toEqual([]);
 });
@@ -2052,7 +2057,9 @@ async function ownedCommentTarget(request: APIRequestContext, kind: "issues" | "
     const item = ((await response.json()) as ApiPullRequest[]).find(
       (candidate) => candidate.user.login === owner,
     );
-    if (item !== undefined) return itemSelectionFrom(repo, item);
+    if (item !== undefined) {
+      return itemSelectionFrom(repo, item);
+    }
   }
   throw new Error(`An owner-authored live ${kind} target is required`);
 }
@@ -2089,7 +2096,9 @@ async function removeLiveTestComment(
       assertResponseOk(response, "Cleanup lookup for temporary live integration comment");
       const comments = (await response.json()) as { id: number; body: string }[];
       id = comments.find((comment) => comment.body === body)?.id;
-      if (id !== undefined || comments.length < 100) break;
+      if (id !== undefined || comments.length < 100) {
+        break;
+      }
     }
   }
   if (id !== undefined) {
