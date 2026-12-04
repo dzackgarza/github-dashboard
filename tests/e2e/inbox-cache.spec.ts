@@ -7,6 +7,7 @@ import {
   type Page,
   test,
 } from "@playwright/test";
+import { ConfigResponseSchema } from "../../src/lib/githubPayload";
 import { normalizeProjectTopicName } from "../../src/utils/projectTopics";
 
 interface CachedInboxItem {
@@ -360,7 +361,7 @@ test("repository and project navigation uses canonical dashboard actions and sta
   const reposPayload = (await (await request.get("/api/github/repos")).json()) as ReposResponse;
   const targetRepo =
     reposPayload.repos.find((repo) => repo.latest_commit_at !== null) ?? reposPayload.repos[0];
-  if (!targetRepo) {
+  if (targetRepo === undefined) {
     throw new Error("At least one live repository is required to prove repository navigation.");
   }
 
@@ -402,7 +403,7 @@ test("repo and project cards use the canonical assignment dialog without body na
 }) => {
   const reposPayload = (await (await request.get("/api/github/repos")).json()) as ReposResponse;
   const targetRepo = reposPayload.repos[0];
-  if (!targetRepo) {
+  if (targetRepo === undefined) {
     throw new Error("At least one live repository is required to prove canonical card behavior.");
   }
   const projectName = `e2e-card-dialog-${Date.now()}`;
@@ -461,7 +462,7 @@ test("workspace breadcrumbs open parent dashboards through workspace tabs", asyn
     throw new Error("No open issue fixture found for workspace breadcrumb proof.");
   }
   const targetRepo = reposPayload.repos.find((repo) => repo.full_name === selectedIssue.fullName);
-  if (!targetRepo) {
+  if (targetRepo === undefined) {
     throw new Error(
       `Issue repository ${selectedIssue.fullName} was not present in the repository index.`,
     );
@@ -519,7 +520,7 @@ test("sidebar context menus own tree actions and topic deletion", async ({ page,
   const projectName = `e2e-sidebar-menu-${Date.now()}`;
   const projectTopic = normalizeProjectTopicName(projectName);
   const projectRepo = reposResponse.repos[0]?.full_name;
-  if (!projectRepo) {
+  if (projectRepo === null || projectRepo.length === 0) {
     throw new Error("At least one live repository is required to prove sidebar context menus.");
   }
   let projectCreated = false;
@@ -794,7 +795,7 @@ async function discoverOpenPullRequest(
         fullName: repo.full_name,
         number: prsPayload[0].number,
         title: prsPayload[0].title,
-        body: prsPayload[0].body || "",
+        body: prsPayload[0].body ?? "",
       };
     }
   }
@@ -838,7 +839,7 @@ async function discoverPullRequestWithUnconfiguredScanner(
         fullName: repo.full_name,
         number: pr.number,
         title: pr.title,
-        body: pr.body || "",
+        body: pr.body ?? "",
       };
     }
   }
@@ -863,7 +864,7 @@ async function discoverOpenIssue(request: APIRequestContext): Promise<OpenItemSe
         fullName: repo.full_name,
         number: issuesPayload[0].number,
         title: issuesPayload[0].title,
-        body: issuesPayload[0].body || "",
+        body: issuesPayload[0].body ?? "",
       };
     }
   }
@@ -871,7 +872,7 @@ async function discoverOpenIssue(request: APIRequestContext): Promise<OpenItemSe
 }
 
 function isIssueUserLike(value: unknown): boolean {
-  if (!value || typeof value !== "object") {
+  if (value === null || typeof value !== "object") {
     return false;
   }
   const user = value as Record<string, unknown>;
@@ -879,7 +880,7 @@ function isIssueUserLike(value: unknown): boolean {
 }
 
 function isIssueLabelLike(value: unknown): boolean {
-  if (!value || typeof value !== "object") {
+  if (value === null || typeof value !== "object") {
     return false;
   }
   const label = value as Record<string, unknown>;
@@ -904,7 +905,7 @@ function hasIssueScalarFields(item: Record<string, unknown>): boolean {
 }
 
 function isApiIssueLike(value: unknown): value is ApiIssueLike {
-  if (!value || typeof value !== "object") {
+  if (value === null || typeof value !== "object") {
     return false;
   }
 
@@ -950,7 +951,7 @@ function itemSelectionFrom(repo: Repo, item: ApiIssueLike): OpenItemSelection {
     fullName: repo.full_name,
     number: item.number,
     title: item.title,
-    body: item.body || "",
+    body: item.body ?? "",
   };
 }
 
@@ -1025,7 +1026,7 @@ async function discoverLabeledPullRequest(
   }
 
   const repoForTemporaryPullRequest = reposPayload.repos[0];
-  if (!repoForTemporaryPullRequest) {
+  if (repoForTemporaryPullRequest === undefined) {
     throw new Error(
       "At least one live repository is required to create a temporary PR label-filter fixture.",
     );
@@ -1175,7 +1176,7 @@ async function createTemporaryPullRequest(
     fullName: repo.full_name,
     number: pullRequest.number,
     title: pullRequest.title,
-    body: pullRequest.body || "",
+    body: pullRequest.body ?? "",
     branchName,
   };
 }
@@ -1300,8 +1301,8 @@ async function assertVisibleRowsCarryLabel(
 
 test("reopened Inbox renders cached items while live refresh is active", async ({ page }) => {
   const config = await page.request.get("/api/github/config");
-  const payload = await config.json();
-  if (!payload?.user?.login) {
+  const payload = ConfigResponseSchema.parse(await config.json());
+  if (payload.user === null || payload.user.login.length === 0) {
     throw new Error("GitHub user context was not available while building cache assertions.");
   }
 
@@ -1337,7 +1338,7 @@ test("reopened Inbox renders cached items while live refresh is active", async (
         },
         repoName: name,
         repoFullName: repo.full_name,
-        body: issue.body || "",
+        body: issue.body ?? "",
         compositeId: `issue-${repo.full_name}-${issue.number}`,
         comments: issue.comments,
         labels: issue.labels.map((label) => ({ name: label.name, color: label.color })),
@@ -1363,7 +1364,7 @@ test("reopened Inbox renders cached items while live refresh is active", async (
         },
         repoName: name,
         repoFullName: repo.full_name,
-        body: pr.body || "",
+        body: pr.body ?? "",
         comments: pr.comments,
         labels: pr.labels.map((label) => ({ name: label.name, color: label.color })),
         type: "pr",
@@ -1761,7 +1762,7 @@ test("repo right-click menu can create a project containing that repo", async ({
       .locator("[title^='dzackgarza/']")
       .first()
       .getAttribute("title");
-    if (!projectRepo) {
+    if (projectRepo === null || projectRepo.length === 0) {
       throw new Error("Visible sidebar repository row did not expose a full repository name.");
     }
     const projectRepoUrl = `https://github.com/${projectRepo}`;
@@ -1793,7 +1794,7 @@ test("explorer right-click popup renders the canonical repo card clamped to the 
 }) => {
   const reposPayload = (await (await request.get("/api/github/repos")).json()) as ReposResponse;
   const targetRepo = reposPayload.repos[0];
-  if (!targetRepo) {
+  if (targetRepo === undefined) {
     throw new Error("At least one live repository is required to prove the explorer card popup.");
   }
 

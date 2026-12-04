@@ -14,6 +14,8 @@ import {
 } from "lucide-react";
 import React, { useEffect, useState } from "react";
 import { Panel, Group as PanelGroup, Separator as PanelResizeHandle } from "react-resizable-panels";
+import * as z from "zod";
+import { IssueSchema, PullRequestSchema, readPayload } from "../lib/githubPayload";
 import type { Issue, ProjectTag, PullRequest, Repo } from "../types";
 import { ProjectAssignmentDialog } from "./WorkspacePrimitives";
 
@@ -81,9 +83,10 @@ export default function VSCodeSidebar({
   const [expandedRepos, setExpandedRepos] = useState<Record<string, boolean>>({});
   const [expandedSubfolders, setExpandedSubfolders] = useState<Record<string, boolean>>({});
 
-  const [repoIssues, setRepoIssues] = useState<Record<string, Issue[]>>({});
-  const [repoPRs, setRepoPRs] = useState<Record<string, PullRequest[]>>({});
+  const [repoIssues, setRepoIssues] = useState<Partial<Record<string, Issue[]>>>({});
+  const [repoPRs, setRepoPRs] = useState<Partial<Record<string, PullRequest[]>>>({});
   const [loadingContent, setLoadingContent] = useState<Record<string, boolean>>({});
+  const [repoErrors, setRepoErrors] = useState<Partial<Record<string, string>>>({});
 
   const normalizeFullName = (fullName: string) => fullName.replace(/\//g, "-");
 
@@ -112,6 +115,7 @@ export default function VSCodeSidebar({
       return;
     }
     setLoadingContent((prev) => ({ ...prev, [repo.full_name]: true }));
+    setRepoErrors((prev) => ({ ...prev, [repo.full_name]: undefined }));
     try {
       const [issuesRes, prsRes] = await Promise.all([
         fetch(`/api/github/repos/${repo.owner.login}/${repo.name}/issues`),
@@ -123,32 +127,30 @@ export default function VSCodeSidebar({
       if (!prsRes.ok) {
         throw new Error(`PR list failed for ${repo.full_name} with HTTP ${prsRes.status}`);
       }
-      const issues = (await issuesRes.json()) as Issue[];
-      const prs = (await prsRes.json()) as PullRequest[];
-      if (!Array.isArray(issues)) {
-        throw new Error(`Issue list for ${repo.full_name} was not an array.`);
-      }
-      if (!Array.isArray(prs)) {
-        throw new Error(`PR list for ${repo.full_name} was not an array.`);
-      }
-
+      const issues = await readPayload(issuesRes, z.array(IssueSchema));
+      const prs = await readPayload(prsRes, z.array(PullRequestSchema));
       setRepoIssues((prev) => ({ ...prev, [repo.full_name]: issues }));
       setRepoPRs((prev) => ({ ...prev, [repo.full_name]: prs }));
+    } catch (err) {
+      setRepoErrors((prev) => ({
+        ...prev,
+        [repo.full_name]: err instanceof Error ? err.message : String(err),
+      }));
     } finally {
       setLoadingContent((prev) => ({ ...prev, [repo.full_name]: false }));
     }
   };
 
-  const handleToggleRepo = async (owner: string, repoName: string, fullName: string) => {
+  const handleToggleRepo = (owner: string, repoName: string, fullName: string) => {
     const isNowExpanded = !expandedRepos[fullName];
     setExpandedRepos((prev) => ({ ...prev, [fullName]: isNowExpanded }));
 
-    if (isNowExpanded && !repoIssues[fullName]) {
+    if (isNowExpanded && repoIssues[fullName] === undefined) {
       const repo = repos.find((item) => item.full_name === fullName);
       if (!repo || repo.owner.login !== owner || repo.name !== repoName) {
         throw new Error(`Repository ${fullName} was not available for sidebar loading.`);
       }
-      await loadRepoContent(repo);
+      void loadRepoContent(repo);
     }
   };
 
@@ -159,7 +161,7 @@ export default function VSCodeSidebar({
     if (!repo) {
       throw new Error(`Repository ${fullName} was not available for sidebar subfolder loading.`);
     }
-    if (!repoIssues[fullName] && !loadingContent[fullName]) {
+    if (repoIssues[fullName] === undefined && !loadingContent[fullName]) {
       void loadRepoContent(repo);
     }
   };
@@ -388,6 +390,11 @@ export default function VSCodeSidebar({
 
                               {isExpanded && (
                                 <div className="pl-4 border-l border-gray-700/60 ml-5 my-0.5 space-y-0.5">
+                                  {repoErrors[repo.full_name] !== undefined && (
+                                    <div role="alert" className="text-red-300 text-xs px-3 py-1">
+                                      {repoErrors[repo.full_name]}
+                                    </div>
+                                  )}
                                   {loadingContent[repo.full_name] && (
                                     <div className="text-gray-500 italic py-1 px-3">
                                       Loading directory...

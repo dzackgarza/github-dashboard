@@ -9,7 +9,9 @@ import {
   User as UserIcon,
 } from "lucide-react";
 import React, { useCallback, useEffect, useState } from "react";
+import * as z from "zod";
 import { useWorkspace } from "../context/WorkspaceContext";
+import { CommentSchema, readPayload } from "../lib/githubPayload";
 import type { Comment, Issue } from "../types";
 import MarkdownViewer from "./MarkdownViewer";
 import { WorkspaceBreadcrumbs } from "./WorkspacePrimitives";
@@ -48,11 +50,7 @@ export default function IssueDetailView({
       if (!res.ok) {
         throw new Error(`Comments endpoint failed with ${res.status}`);
       }
-      const data = await res.json();
-      if (!Array.isArray(data)) {
-        throw new Error("Comments response was not an array.");
-      }
-      setComments(data);
+      setComments(await readPayload(res, z.array(CommentSchema)));
     } catch (err) {
       setCommentsError(
         `Failed to load comments: ${err instanceof Error ? err.message : String(err)}`,
@@ -84,7 +82,7 @@ export default function IssueDetailView({
       if (!res.ok) {
         throw new Error(`Comment post failed with ${res.status}`);
       }
-      const posted = await res.json();
+      const posted = await readPayload(res, CommentSchema);
       setComments((prev) => [...prev, posted]);
       setNewCommentBody("");
       await onRefreshItem();

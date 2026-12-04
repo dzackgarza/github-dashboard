@@ -17,7 +17,16 @@ import {
 } from "lucide-react";
 import React, { useCallback, useEffect, useState } from "react";
 import { Panel, Group as PanelGroup, Separator as PanelResizeHandle } from "react-resizable-panels";
+import * as z from "zod";
 import { useWorkspace } from "../context/WorkspaceContext";
+import {
+  CommentSchema,
+  type PRReviewThread,
+  PullRequestDetailSchema,
+  ReviewThreadSchema,
+  readErrorMessage,
+  readPayload,
+} from "../lib/githubPayload";
 import type { Comment, DiffFile, PullRequest } from "../types";
 import MarkdownViewer from "./MarkdownViewer";
 import SecurityAlertsPanel from "./SecurityAlertsPanel";
@@ -28,24 +37,6 @@ interface PRDetailViewProps {
   repoName: string;
   pr: PullRequest;
   onRefreshItem: () => Promise<void>;
-}
-
-interface PRReviewThread {
-  id: string;
-  isOutdated: boolean;
-  path: string;
-  line: number | null;
-  startLine: number | null;
-  latestComment: {
-    id: string;
-    body: string;
-    created_at: string;
-    user: {
-      login: string;
-      avatar_url: string;
-      html_url?: string;
-    };
-  } | null;
 }
 
 export default function PRDetailView({ owner, repoName, pr, onRefreshItem }: PRDetailViewProps) {
@@ -85,12 +76,9 @@ export default function PRDetailView({ owner, repoName, pr, onRefreshItem }: PRD
       if (!res.ok) {
         throw new Error(`PR details endpoint failed with ${res.status}`);
       }
-      const data = await res.json();
-      if (!data.ci_status?.security_alerts) {
-        throw new Error("PR details response did not contain security telemetry.");
-      }
+      const data = await readPayload(res, PullRequestDetailSchema);
       setPrDetail(data);
-      if (data.diff && data.diff.length > 0) {
+      if (data.diff.length > 0) {
         setSelectedDiffFile(data.diff[0]);
       }
     } catch (err) {
@@ -112,11 +100,7 @@ export default function PRDetailView({ owner, repoName, pr, onRefreshItem }: PRD
       if (!res.ok) {
         throw new Error(`Comments endpoint failed with ${res.status}`);
       }
-      const data = await res.json();
-      if (!Array.isArray(data)) {
-        throw new Error("Comments response was not an array.");
-      }
-      setComments(data);
+      setComments(await readPayload(res, z.array(CommentSchema)));
     } catch (err) {
       setCommentsError(
         `Failed to load comments: ${err instanceof Error ? err.message : String(err)}`,
@@ -133,16 +117,7 @@ export default function PRDetailView({ owner, repoName, pr, onRefreshItem }: PRD
       const res = await fetch(
         `/api/github/repos/${owner}/${repoName}/prs/${pr.number}/review-threads`,
       );
-      const data = await res.json();
-
-      if (Array.isArray(data)) {
-        setReviewThreads(data as PRReviewThread[]);
-        return;
-      }
-
-      setReviewThreadsError(
-        typeof data?.error === "string" ? data.error : "Failed to load unresolved review threads.",
-      );
+      setReviewThreads(await readPayload(res, z.array(ReviewThreadSchema)));
     } catch (err) {
       setReviewThreadsError(
         `Failed to load unresolved review threads: ${err instanceof Error ? err.message : String(err)}`,
@@ -171,10 +146,7 @@ export default function PRDetailView({ owner, repoName, pr, onRefreshItem }: PRD
       );
 
       if (!res.ok) {
-        const data = await res.json();
-        throw new Error(
-          typeof data?.error === "string" ? data.error : "Failed to resolve review thread.",
-        );
+        throw new Error(await readErrorMessage(res, "Failed to resolve review thread."));
       }
 
       setReviewThreads((prev) => prev.filter((thread) => thread.id !== threadId));
@@ -205,7 +177,7 @@ export default function PRDetailView({ owner, repoName, pr, onRefreshItem }: PRD
       if (!res.ok) {
         throw new Error(`Comment post failed with ${res.status}`);
       }
-      const posted = await res.json();
+      const posted = await readPayload(res, CommentSchema);
       setComments((prev) => [...prev, posted]);
       setNewCommentBody("");
       await onRefreshItem();

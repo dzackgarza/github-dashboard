@@ -11,23 +11,36 @@ import {
   Tag,
 } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
+import * as z from "zod";
 import { useWorkspace } from "../context/WorkspaceContext";
-import type { Issue, Label, PullRequest, Repo } from "../types";
+import { IssueSchema, PullRequestSchema, readPayload } from "../lib/githubPayload";
+import type { Label, Repo } from "../types";
 import { invariant } from "../utils/invariant";
 import { LabelFilterSelect } from "./WorkspacePrimitives";
 
-type InboxActivityItem = (Issue | PullRequest) & {
-  repoName: string;
-  repoFullName: string;
-  compositeId: string;
-  type: "issue" | "pr";
-};
-
-interface InboxCachePayload {
-  repoSignature: string;
-  cachedAt: string;
-  items: InboxActivityItem[];
-}
+const InboxItemSchema = IssueSchema.pick({
+  number: true,
+  title: true,
+  state: true,
+  created_at: true,
+  updated_at: true,
+  user: true,
+  body: true,
+  comments: true,
+  labels: true,
+}).extend({
+  repoName: z.string(),
+  repoFullName: z.string(),
+  compositeId: z.string(),
+  type: z.enum(["issue", "pr"]),
+});
+const InboxCacheSchema = z.object({
+  repoSignature: z.string(),
+  cachedAt: z.string(),
+  items: z.array(InboxItemSchema),
+});
+type InboxActivityItem = z.infer<typeof InboxItemSchema>;
+type InboxCachePayload = z.infer<typeof InboxCacheSchema>;
 
 const INBOX_CACHE_PREFIX = "github_dashboard_inbox_cache";
 
@@ -48,12 +61,13 @@ function getRepoSignature(repos: Repo[]) {
 
 function readInboxCache(cacheKey: string, repoSignature: string): InboxCachePayload | null {
   const rawCache = localStorage.getItem(cacheKey);
-  if (!rawCache) {
+  if (rawCache === null || rawCache.length === 0) {
     return null;
   }
 
-  const parsed = JSON.parse(rawCache) as InboxCachePayload;
-  if (parsed.repoSignature !== repoSignature || !Array.isArray(parsed.items)) {
+  const raw: unknown = JSON.parse(rawCache);
+  const parsed = InboxCacheSchema.parse(raw);
+  if (parsed.repoSignature !== repoSignature) {
     localStorage.removeItem(cacheKey);
     return null;
   }
@@ -94,9 +108,13 @@ export default function WelcomeDashboard() {
   const [fetchProgress, setFetchProgress] = useState({ done: 0, total: 0 });
   const [inboxCacheLoadedAt, setInboxCacheLoadedAt] = useState<string | null>(null);
   const [isShowingCachedInbox, setIsShowingCachedInbox] = useState(false);
+  const [inboxError, setInboxError] = useState<string | null>(null);
 
+  const login = githubUser?.login;
   useEffect(() => {
-    if (!repos || repos.length === 0 || !githubUser?.login) {
+    setInboxError(null);
+    if (repos.length === 0 || login === undefined || login.length === 0) {
+      setIsLatchingDetails(false);
       setActivityItems([]);
       setInboxCacheLoadedAt(null);
       setIsShowingCachedInbox(false);
@@ -105,7 +123,7 @@ export default function WelcomeDashboard() {
 
     let isMounted = true;
     const repoSignature = getRepoSignature(repos);
-    const cacheKey = getInboxCacheKey(githubUser.login);
+    const cacheKey = getInboxCacheKey(login);
 
     try {
       const cachedInbox = readInboxCache(cacheKey, repoSignature);
@@ -134,71 +152,79 @@ export default function WelcomeDashboard() {
     let completed = 0;
 
     const pullAllRepoData = async () => {
-      const fetchPromises = repos.map(async (repo) => {
-        try {
-          const [owner, name] = repo.full_name.split("/");
-
-          const issuesRes = await fetch(`/api/github/repos/${owner}/${name}/issues`);
-          if (issuesRes.ok) {
-            const issuesData = await issuesRes.json();
-            if (Array.isArray(issuesData)) {
-              issuesData.forEach((issue: Issue) => {
-                accumIssues.push({
-                  ...issue,
-                  repoName: repo.name,
-                  repoFullName: repo.full_name,
-                  compositeId: `issue-${repo.full_name}-${issue.number}`,
-                  type: "issue",
-                });
-              });
+      try {
+        await Promise.all(
+          repos.map(async (repo) => {
+            try {
+              const [owner, name] = repo.full_name.split("/");
+              const issues = await readPayload(
+                await fetch(`/api/github/repos/${owner}/${name}/issues`),
+                z.array(IssueSchema),
+              );
+              const prs = await readPayload(
+                await fetch(`/api/github/repos/${owner}/${name}/prs`),
+                z.array(PullRequestSchema),
+              );
+              accumIssues.push(
+                ...issues.map(
+                  (issue): InboxActivityItem => ({
+                    ...issue,
+                    repoName: repo.name,
+                    repoFullName: repo.full_name,
+                    compositeId: `issue-${repo.full_name}-${issue.number}`,
+                    type: "issue",
+                  }),
+                ),
+              );
+              accumPRs.push(
+                ...prs.map(
+                  (pr): InboxActivityItem => ({
+                    ...pr,
+                    repoName: repo.name,
+                    repoFullName: repo.full_name,
+                    compositeId: `pr-${repo.full_name}-${pr.number}`,
+                    type: "pr",
+                  }),
+                ),
+              );
+            } catch (err) {
+              throw new Error(
+                `Unable to refresh inbox for ${repo.full_name}: ${err instanceof Error ? err.message : String(err)}`,
+              );
+            } finally {
+              if (isMounted) {
+                completed++;
+                setFetchProgress({ done: completed, total: repos.length });
+              }
             }
-          }
-
-          const prsRes = await fetch(`/api/github/repos/${owner}/${name}/prs`);
-          if (prsRes.ok) {
-            const prsData = await prsRes.json();
-            if (Array.isArray(prsData)) {
-              prsData.forEach((pr: PullRequest) => {
-                accumPRs.push({
-                  ...pr,
-                  repoName: repo.name,
-                  repoFullName: repo.full_name,
-                  compositeId: `pr-${repo.full_name}-${pr.number}`,
-                  type: "pr",
-                } as InboxActivityItem);
-              });
-            }
-          }
-        } catch (err) {
-          console.error(`Error background parsing cache details for ${repo.full_name}`, err);
-        } finally {
-          if (isMounted) {
-            completed++;
-            setFetchProgress({ done: completed, total: repos.length });
-          }
-        }
-      });
-
-      await Promise.all(fetchPromises);
-
-      if (isMounted) {
-        const combined = [...accumIssues, ...accumPRs].sort(
-          (a, b) => new Date(b.created_at).getTime() - new Date(a.created_at).getTime(),
+          }),
         );
-        const cachePayload = writeInboxCache(cacheKey, repoSignature, combined);
-        setActivityItems(combined);
-        setInboxCacheLoadedAt(cachePayload.cachedAt);
-        setIsShowingCachedInbox(false);
-        setIsLatchingDetails(false);
+        if (isMounted) {
+          const combined = [...accumIssues, ...accumPRs].sort(
+            (a, b) => new Date(b.created_at).getTime() - new Date(a.created_at).getTime(),
+          );
+          const cachePayload = writeInboxCache(cacheKey, repoSignature, combined);
+          setActivityItems(combined);
+          setInboxCacheLoadedAt(cachePayload.cachedAt);
+          setIsShowingCachedInbox(false);
+        }
+      } catch (err) {
+        if (isMounted) {
+          setInboxError(err instanceof Error ? err.message : String(err));
+        }
+      } finally {
+        if (isMounted) {
+          setIsLatchingDetails(false);
+        }
       }
     };
 
-    pullAllRepoData();
+    void pullAllRepoData();
 
     return () => {
       isMounted = false;
     };
-  }, [repos, githubUser?.login]);
+  }, [repos, login]);
 
   const inboxLabels = useMemo(() => {
     const labelsByName = new Map<string, Label>();
@@ -213,7 +239,7 @@ export default function WelcomeDashboard() {
   const processedInboxItems = useMemo(() => {
     return activityItems.filter((item) => {
       const rawText =
-        `${item.title} ${item.repoFullName} ${item.number} ${item.user?.login || ""}`.toLowerCase();
+        `${item.title} ${item.repoFullName} ${item.number} ${item.user.login}`.toLowerCase();
       const matchesSearch = rawText.includes(inboxQuery.toLowerCase());
 
       let matchesSegment = true;
@@ -239,10 +265,14 @@ export default function WelcomeDashboard() {
           </div>
           <div className="min-w-0">
             <h1 className="text-lg font-bold text-white flex items-center gap-2 break-words">
-              <span>{githubUser?.name || githubUser?.login || "Guest Developer Workspace"}</span>
+              <span>
+                {githubUser === null
+                  ? "Guest Developer Workspace"
+                  : (githubUser.name ?? githubUser.login)}
+              </span>
             </h1>
             <p className="text-xs text-gray-400 mt-1 flex flex-wrap items-center gap-x-2 gap-y-1">
-              <span>@{githubUser?.login || "anonymous"}</span>
+              <span>@{githubUser === null ? "anonymous" : githubUser.login}</span>
             </p>
           </div>
         </div>
@@ -257,7 +287,7 @@ export default function WelcomeDashboard() {
               </span>
             </div>
           )}
-          {isShowingCachedInbox && inboxCacheLoadedAt && (
+          {isShowingCachedInbox && inboxCacheLoadedAt !== null && (
             <div className="text-xs bg-amber-950/30 border border-amber-900 px-2 py-1 rounded text-amber-300 font-mono flex items-center gap-1.5">
               <Clock size={11} />
               <span>Cached {formatDistanceToNow(inboxCacheLoadedAt)} ago</span>
@@ -267,6 +297,11 @@ export default function WelcomeDashboard() {
       </div>
 
       <div className="p-6 space-y-6">
+        {inboxError !== null && (
+          <div role="alert" className="text-red-300 text-xs">
+            {inboxError}
+          </div>
+        )}
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
           <button
             type="button"
@@ -480,19 +515,17 @@ export default function WelcomeDashboard() {
                             <div className="text-[11px] text-gray-500 mt-1 flex flex-wrap items-center gap-x-2.5 gap-y-1">
                               <span className="flex items-center gap-1 select-none">
                                 <span className="text-gray-400 font-medium">
-                                  @{item.user?.login}
+                                  @{item.user.login}
                                 </span>
                               </span>
                               <span>•</span>
                               <span>Created {formatDistanceToNow(item.created_at)}</span>
                               <span>•</span>
-                              <span>
-                                Updated {formatDistanceToNow(item.updated_at || item.created_at)}
-                              </span>
+                              <span>Updated {formatDistanceToNow(item.updated_at)}</span>
                               <span>•</span>
                               <span>{commentCount} comments</span>
 
-                              {item.labels && item.labels.length > 0 && (
+                              {item.labels.length > 0 && (
                                 <>
                                   <span>•</span>
                                   <div className="flex gap-1 select-none">

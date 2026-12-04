@@ -18,7 +18,15 @@ import {
   X,
 } from "lucide-react";
 import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import * as z from "zod";
 import { useWorkspace } from "../context/WorkspaceContext";
+import {
+  ActiveWorkProjectionSchema,
+  BranchSummarySchema,
+  IssueSchema,
+  PullRequestSchema,
+  readPayload,
+} from "../lib/githubPayload";
 import type {
   ActiveWorkProjection,
   Issue,
@@ -89,20 +97,21 @@ export default function RepositoryExplorer({ panelParams }: RepositoryExplorerPr
   const selectedProjectId =
     panelMode === "project" ? panelParams?.projectId : activeProjectDashboardId;
   const showProjectsOverview = panelMode === "projects";
-  const selectedRepo = selectedRepoFullName
-    ? repos.find((repo) => repo.full_name === selectedRepoFullName)
-    : null;
-  if (selectedRepoFullName) {
+  const selectedRepo =
+    typeof selectedRepoFullName === "string" && selectedRepoFullName.length > 0
+      ? repos.find((repo) => repo.full_name === selectedRepoFullName)
+      : null;
+  if (typeof selectedRepoFullName === "string" && selectedRepoFullName.length > 0) {
     invariant(selectedRepo, `Repository ${selectedRepoFullName} was not found.`);
   }
   const activeProjectDashboard = useMemo(
     () =>
-      selectedProjectId
+      typeof selectedProjectId === "string" && selectedProjectId.length > 0
         ? (projectTags.find((project) => project.id === selectedProjectId) ?? null)
         : null,
     [selectedProjectId, projectTags],
   );
-  if (selectedProjectId) {
+  if (typeof selectedProjectId === "string" && selectedProjectId.length > 0) {
     invariant(activeProjectDashboard, `Project ${selectedProjectId} was not found.`);
   }
   const activeProjectRepos = useMemo(
@@ -123,6 +132,8 @@ export default function RepositoryExplorer({ panelParams }: RepositoryExplorerPr
   const [projectIssues, setProjectIssues] = useState<RepoIssueRow[]>([]);
   const [projectPRs, setProjectPRs] = useState<RepoPrRow[]>([]);
   const [loadingDashboard, setLoadingDashboard] = useState(false);
+  const [dashboardError, setDashboardError] = useState<string | null>(null);
+  const [projectError, setProjectError] = useState<string | null>(null);
   const [repoIssuesLabel, setRepoIssuesLabel] = useState("all");
   const [repoPrsLabel, setRepoPrsLabel] = useState("all");
   const [projectIssuesLabel, setProjectIssuesLabel] = useState("all");
@@ -177,6 +188,7 @@ export default function RepositoryExplorer({ panelParams }: RepositoryExplorerPr
   }, [contextRepo, contextPos]);
 
   useEffect(() => {
+    setDashboardError(null);
     if (!selectedRepo) {
       setDashIssues([]);
       setDashPRs([]);
@@ -189,23 +201,28 @@ export default function RepositoryExplorer({ panelParams }: RepositoryExplorerPr
 
     let cancelled = false;
     setLoadingDashboard(true);
+    setDashIssues([]);
+    setDashPRs([]);
+    setBranches([]);
+    setActiveWork(null);
+    setActiveWorkError(null);
     setDashView("overview");
     setRepoIssuesLabel("all");
     setRepoPrsLabel("all");
 
     void (async () => {
       const [issues, prs, nextBranches] = await Promise.all([
-        loadArray<Issue>(
+        loadArray(
+          IssueSchema,
           `/api/github/repos/${selectedRepo.owner.login}/${selectedRepo.name}/issues`,
-          "Repository issues must be an array.",
         ),
-        loadArray<PullRequest>(
+        loadArray(
+          PullRequestSchema,
           `/api/github/repos/${selectedRepo.owner.login}/${selectedRepo.name}/prs`,
-          "Repository PRs must be an array.",
         ),
-        loadArray<BranchSummary>(
+        loadArray(
+          BranchSummarySchema,
           `/api/github/repos/${selectedRepo.owner.login}/${selectedRepo.name}/branches`,
-          "Repository branches must be an array.",
         ),
       ]);
       if (!cancelled) {
@@ -214,19 +231,21 @@ export default function RepositoryExplorer({ panelParams }: RepositoryExplorerPr
         setBranches(nextBranches);
         setLoadingDashboard(false);
       }
-    })();
+    })().catch((err: unknown) => {
+      if (!cancelled) {
+        setDashboardError(err instanceof Error ? err.message : String(err));
+        setLoadingDashboard(false);
+      }
+    });
 
     void (async () => {
       try {
         const response = await fetch(
           `/api/github/repos/${selectedRepo.owner.login}/${selectedRepo.name}/active-work`,
         );
-        const payload = await response.json();
-        if (!response.ok) {
-          throw new Error(payload.error || "Active-work projection failed.");
-        }
+        const payload = await readPayload(response, ActiveWorkProjectionSchema);
         if (!cancelled) {
-          setActiveWork(payload as ActiveWorkProjection);
+          setActiveWork(payload);
           setActiveWorkError(null);
         }
       } catch (err) {
@@ -245,6 +264,7 @@ export default function RepositoryExplorer({ panelParams }: RepositoryExplorerPr
   }, [selectedRepo]);
 
   useEffect(() => {
+    setProjectError(null);
     if (!activeProjectDashboard) {
       setProjectIssues([]);
       setProjectPRs([]);
@@ -252,15 +272,17 @@ export default function RepositoryExplorer({ panelParams }: RepositoryExplorerPr
     }
 
     let cancelled = false;
+    setProjectIssues([]);
+    setProjectPRs([]);
     setProjectIssuesLabel("all");
     setProjectPrsLabel("all");
 
     void (async () => {
       const issueBatches = await Promise.all(
         activeProjectRepos.map(async (repo) => {
-          const issues = await loadArray<Issue>(
+          const issues = await loadArray(
+            IssueSchema,
             `/api/github/repos/${repo.owner.login}/${repo.name}/issues`,
-            `Project issues for ${repo.full_name} must be an array.`,
           );
           return issues.map(
             (issue): RepoIssueRow => ({
@@ -275,9 +297,9 @@ export default function RepositoryExplorer({ panelParams }: RepositoryExplorerPr
       );
       const prBatches = await Promise.all(
         activeProjectRepos.map(async (repo) => {
-          const prs = await loadArray<PullRequest>(
+          const prs = await loadArray(
+            PullRequestSchema,
             `/api/github/repos/${repo.owner.login}/${repo.name}/prs`,
-            `Project PRs for ${repo.full_name} must be an array.`,
           );
           return prs.map(
             (pr): RepoPrRow => ({
@@ -294,7 +316,11 @@ export default function RepositoryExplorer({ panelParams }: RepositoryExplorerPr
         setProjectIssues(issueBatches.flat());
         setProjectPRs(prBatches.flat());
       }
-    })();
+    })().catch((err: unknown) => {
+      if (!cancelled) {
+        setProjectError(err instanceof Error ? err.message : String(err));
+      }
+    });
 
     return () => {
       cancelled = true;
@@ -400,7 +426,8 @@ export default function RepositoryExplorer({ panelParams }: RepositoryExplorerPr
   const selectedCheckout = activeWork?.local.checkout ?? null;
   const selectedQC = activeWork?.qc ?? null;
 
-  const formatShortSha = (sha?: string | null) => (sha ? sha.slice(0, 8) : "no-head");
+  const formatShortSha = (sha?: string | null) =>
+    typeof sha === "string" && sha.length > 0 ? sha.slice(0, 8) : "no-head";
 
   const qcClassName = (status?: string) => {
     if (status === "current" || status === "intentional_exception") {
@@ -512,7 +539,7 @@ export default function RepositoryExplorer({ panelParams }: RepositoryExplorerPr
                           <GitBranch size={11} /> Branch:
                         </span>
                         <span className="text-gray-300 text-right">
-                          {selectedCheckout.branch || "detached"}
+                          {selectedCheckout.branch ?? "detached"}
                         </span>
                       </div>
                       <div className="flex items-center justify-between gap-2">
@@ -670,6 +697,11 @@ export default function RepositoryExplorer({ panelParams }: RepositoryExplorerPr
             <div className="flex-1 overflow-y-auto p-6 space-y-7 select-text custom-scrollbar">
               {dashView === "overview" ? (
                 <>
+                  {dashboardError !== null && (
+                    <div role="alert" className="text-red-300 text-xs">
+                      {dashboardError}
+                    </div>
+                  )}
                   {loadingDashboard && (
                     <div className="flex items-center gap-2 rounded border border-[#3e3e3e]/70 bg-[#222224] px-3 py-2 text-xs text-gray-400 font-mono">
                       <RefreshCw className="animate-spin text-[#007acc]" size={14} />
@@ -736,7 +768,7 @@ export default function RepositoryExplorer({ panelParams }: RepositoryExplorerPr
                 </>
               ) : (
                 <div className="space-y-4" data-testid="repo-control-plane">
-                  {activeWorkError ? (
+                  {activeWorkError !== null ? (
                     <div className="bg-red-950/20 border border-red-900/60 rounded p-4 text-red-200 text-xs font-mono flex items-start gap-2">
                       <AlertTriangle size={14} className="shrink-0 mt-0.5" />
                       <span className="break-words">{activeWorkError}</span>
@@ -779,12 +811,12 @@ export default function RepositoryExplorer({ panelParams }: RepositoryExplorerPr
                             Local Resume
                           </div>
                           <div className="text-xs text-white font-bold mt-2 break-all">
-                            {activeWork.local.checkout?.path ||
-                              activeWork.local.configError?.kind ||
+                            {activeWork.local.checkout?.path ??
+                              activeWork.local.configError?.kind ??
                               "no matching checkout"}
                           </div>
                           <div className="text-[10px] text-gray-500 font-mono mt-1">
-                            {activeWork.local.checkout?.branch || "no branch"}
+                            {activeWork.local.checkout?.branch ?? "no branch"}
                           </div>
                         </div>
                         <div className="bg-[#252526] border border-[#3e3e3e]/80 rounded p-3 min-w-0">
@@ -879,11 +911,11 @@ export default function RepositoryExplorer({ panelParams }: RepositoryExplorerPr
                                     Local Resumability
                                   </div>
                                   <div className="text-gray-300 break-all">
-                                    {packet.local?.path || "no local checkout"}
+                                    {packet.local?.path ?? "no local checkout"}
                                   </div>
                                   <div className="text-gray-500 mt-1">
                                     {packet.local
-                                      ? `${packet.local.branch || "detached"} / ${packet.local.dirty || packet.local.untracked ? "uncommitted changes" : "worktree recorded"}`
+                                      ? `${packet.local.branch ?? "detached"} / ${packet.local.dirty || packet.local.untracked ? "uncommitted changes" : "worktree recorded"}`
                                       : "scan has no match"}
                                   </div>
                                 </div>
@@ -1033,6 +1065,11 @@ export default function RepositoryExplorer({ panelParams }: RepositoryExplorerPr
                 )}
               </section>
 
+              {projectError !== null && (
+                <div role="alert" className="text-red-300 text-xs">
+                  {projectError}
+                </div>
+              )}
               {renderIssueSection({
                 title: `Issues (${filteredProjectIssues.length})`,
                 icon: <AlertCircle size={14} className="text-emerald-500" />,
@@ -1215,14 +1252,8 @@ export default function RepositoryExplorer({ panelParams }: RepositoryExplorerPr
   );
 }
 
-async function loadArray<T>(url: string, shapeMessage: string): Promise<T[]> {
-  const response = await fetch(url);
-  if (!response.ok) {
-    throw new Error(`${url} failed with HTTP ${response.status}`);
-  }
-  const payload = (await response.json()) as unknown;
-  invariant(Array.isArray(payload), shapeMessage);
-  return payload as T[];
+async function loadArray<T>(schema: z.ZodType<T>, url: string): Promise<T[]> {
+  return readPayload(await fetch(url), z.array(schema));
 }
 
 function collectLabels(items: { labels: Label[] }[]): Label[] {
@@ -1338,7 +1369,7 @@ function renderIssueSection<T extends Issue | PullRequest>({
 }
 
 function formatDate(isoString?: string | null) {
-  if (!isoString) {
+  if (isoString === null || isoString === undefined || isoString.length === 0) {
     return "No commits";
   }
   return new Date(isoString).toLocaleDateString(undefined, {
@@ -1349,7 +1380,7 @@ function formatDate(isoString?: string | null) {
 }
 
 function formatRelativeTime(isoString?: string | null) {
-  if (!isoString) {
+  if (isoString === null || isoString === undefined || isoString.length === 0) {
     return "No commits";
   }
   const diff = Date.now() - new Date(isoString).getTime();

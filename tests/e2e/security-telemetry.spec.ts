@@ -157,3 +157,27 @@ for (const kind of ["issues", "prs"] as const) {
     expect(paths).not.toContain(path);
   });
 }
+
+for (const kind of ["issues", "prs"] as const) {
+  test("browser rejects malformed " + kind + " comment payloads", async ({ page }) => {
+    const number = kind === "issues" ? 2 : 1;
+    await page.route(
+      "**/api/github/repos/fixture/disabled/issues/" + number + "/comments",
+      async (route) => {
+        await route.fulfill({
+          json: [
+            {
+              id: false,
+              body: "unvalidated comment",
+              created_at: "2026-01-01T00:00:00Z",
+              user: { login: "fixture", avatar_url: "" },
+            },
+          ],
+        });
+      },
+    );
+    await openItem(page, "disabled", kind);
+    await expect(page.getByText(/Failed to load comments:.*id/)).toBeVisible({ timeout: 3000 });
+    await expect(page.getByText("unvalidated comment")).toHaveCount(0);
+  });
+}

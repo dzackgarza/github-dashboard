@@ -2,6 +2,7 @@ import type { DockviewApi, DockviewReadyEvent, IDockviewPanelProps } from "dockv
 import { DockviewReact } from "dockview";
 import { RefreshCw } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import * as z from "zod";
 import CommandPalette from "./components/CommandPalette";
 import IssueDetailView from "./components/IssueDetailView";
 import PRDetailView from "./components/PRDetailView";
@@ -10,6 +11,17 @@ import VSCodeActivityBar from "./components/VSCodeActivityBar";
 import VSCodeSidebar from "./components/VSCodeSidebar";
 import WelcomeDashboard from "./components/WelcomeDashboard";
 import { WorkspaceContext } from "./context/WorkspaceContext";
+import {
+  ConfigResponseSchema,
+  IssueSchema,
+  PullRequestSchema,
+  RateLimitSchema,
+  ReposResponseSchema,
+  readPayload,
+  SyncLogSchema,
+  SyncResponseSchema,
+  TopicsResponseSchema,
+} from "./lib/githubPayload";
 import type { Issue, ProjectTag, PullRequest, RateLimit, Repo, SyncLog, Tab, User } from "./types";
 import {
   deriveProjectTagsFromWorkspaceRepos,
@@ -68,7 +80,7 @@ function DockviewIssueWrapper({
         if (!response.ok) {
           throw new Error(`Issue endpoint failed with ${response.status}`);
         }
-        const data = (await response.json()) as Issue;
+        const data = await readPayload(response, IssueSchema);
         if (active) {
           setIssue(data);
           api.updateParameters({ data });
@@ -140,7 +152,7 @@ function DockviewIssueWrapper({
           if (!res.ok) {
             throw new Error(`Issue refresh failed with ${res.status}`);
           }
-          const data = (await res.json()) as Issue;
+          const data = await readPayload(res, IssueSchema);
           setIssue(data);
           api.updateParameters({ data });
         } catch (err) {
@@ -191,7 +203,7 @@ function DockviewPRWrapper({
         if (!response.ok) {
           throw new Error(`PR endpoint failed with ${response.status}`);
         }
-        const data = (await response.json()) as PullRequest;
+        const data = await readPayload(response, PullRequestSchema);
         if (active) {
           setPr(data);
           api.updateParameters({ data });
@@ -263,7 +275,7 @@ function DockviewPRWrapper({
           if (!res.ok) {
             throw new Error(`PR refresh failed with ${res.status}`);
           }
-          const data = (await res.json()) as PullRequest;
+          const data = await readPayload(res, PullRequestSchema);
           setPr(data);
           api.updateParameters({ data });
         } catch (err) {
@@ -331,18 +343,11 @@ export default function App() {
   const fetchRepos = useCallback(async () => {
     try {
       const res = await fetch("/api/github/repos");
-      const data = await res.json();
-      if (data.repos) {
-        setRepos(data.repos);
-        setProjectTags(deriveProjectTagsFromWorkspaceRepos(data.repos));
-      }
-
-      if (data.syncTimestamps) {
-        setSyncTimestamps(data.syncTimestamps);
-      }
-      if (data.rateLimit) {
-        setRateLimit(data.rateLimit);
-      }
+      const data = await readPayload(res, ReposResponseSchema);
+      setRepos(data.repos);
+      setProjectTags(deriveProjectTagsFromWorkspaceRepos(data.repos));
+      setSyncTimestamps(data.syncTimestamps);
+      setRateLimit(data.rateLimit);
     } catch (err) {
       console.error("Error gathering repos", err);
     }
@@ -351,11 +356,11 @@ export default function App() {
   const refreshSyncDiagnostics = useCallback(async () => {
     try {
       const logsRes = await fetch("/api/github/sync-logs");
-      const logs = await logsRes.json();
+      const logs = await readPayload(logsRes, z.array(SyncLogSchema));
       setSyncLogs(logs);
 
       const limitsRes = await fetch("/api/github/rate-limit_status");
-      const limit = await limitsRes.json();
+      const limit = await readPayload(limitsRes, RateLimitSchema);
       setRateLimit(limit);
     } catch (err) {
       console.error("Error refreshing sync diagnostics and rate limits", err);
@@ -365,7 +370,7 @@ export default function App() {
   const bootstrapWorkspace = useCallback(async () => {
     try {
       const configRes = await fetch("/api/github/config");
-      const config = await configRes.json();
+      const config = await readPayload(configRes, ConfigResponseSchema);
       setIsTokenConfigured(config.configured);
       setGithubUser(config.user);
       setIsInitialRepoLoadRunning(true);
@@ -383,11 +388,9 @@ export default function App() {
 
       try {
         const res = await fetch(`/api/github/repos/${owner}/${repoName}/sync`, { method: "POST" });
-        const data = await res.json();
-        if (data.success) {
-          setSyncTimestamps((prev) => ({ ...prev, [fullName]: data.lastSynced }));
-          await fetchRepos();
-        }
+        const data = await readPayload(res, SyncResponseSchema);
+        setSyncTimestamps((prev) => ({ ...prev, [fullName]: data.lastSynced }));
+        await fetchRepos();
       } catch (err) {
         console.error("Single sync trigger failure", err);
       } finally {
@@ -563,7 +566,7 @@ export default function App() {
         throw new Error(`Topic update failed with HTTP ${res.status}`);
       }
 
-      (await res.json()) as { topics: string[] };
+      await readPayload(res, TopicsResponseSchema);
       await fetchRepos();
       await refreshSyncDiagnostics();
     },

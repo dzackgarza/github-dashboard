@@ -182,7 +182,7 @@ interface DiffFileFromApi {
   status: string;
   additions: number;
   deletions: number;
-  patch: string | null;
+  patch?: string | null;
 }
 
 interface ReviewThreadCommentAuthorFromApi {
@@ -234,7 +234,7 @@ interface GitFile {
   status: string;
   additions: number;
   deletions: number;
-  code: string;
+  code: string | null;
 }
 
 interface SyncLog {
@@ -1078,7 +1078,7 @@ app.get("/api/github/repos/:owner/:repo/prs/:number/review-threads", asyncHandle
                     html_url: ""
                   }
             }
-          : void 0
+          : null
       };
     });
 
@@ -1239,8 +1239,8 @@ function buildPrDetailPayload(prNumber: number, pr: PRFromApi, prFiles: DiffFile
     status: file.status,
     additions: file.additions,
     deletions: file.deletions,
-    code: file.patch
-  } as GitFile));
+    code: file.patch ?? null
+  } satisfies GitFile));
 
   return {
     number: prNumber,
@@ -1251,6 +1251,7 @@ function buildPrDetailPayload(prNumber: number, pr: PRFromApi, prFiles: DiffFile
     user: pr.user,
     created_at: pr.created_at,
     updated_at: pr.updated_at,
+    labels: pr.labels,
     base_branch: pr.base.ref,
     head_branch: pr.head.ref,
     diff,
