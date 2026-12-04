@@ -219,14 +219,16 @@ function isIssueCommentsPath(pathname: string): boolean {
 
 type ApiCallCounter = "issueSingle" | "issueList" | "issueComments" | "prSingle" | "prList";
 
-const API_CALL_CLASSIFIERS: { matches: (pathname: string) => boolean; counter: ApiCallCounter }[] =
-  [
-    { matches: isIssueSinglePath, counter: "issueSingle" },
-    { matches: isIssueListPath, counter: "issueList" },
-    { matches: isIssueCommentsPath, counter: "issueComments" },
-    { matches: isPullSinglePath, counter: "prSingle" },
-    { matches: isPullListPath, counter: "prList" },
-  ];
+const API_CALL_CLASSIFIERS: {
+  matches: (pathname: string) => boolean;
+  counter: ApiCallCounter;
+}[] = [
+  { matches: isIssueSinglePath, counter: "issueSingle" },
+  { matches: isIssueListPath, counter: "issueList" },
+  { matches: isIssueCommentsPath, counter: "issueComments" },
+  { matches: isPullSinglePath, counter: "prSingle" },
+  { matches: isPullListPath, counter: "prList" },
+];
 
 function classifyApiCallPath(pathname: string): ApiCallCounter | undefined {
   return API_CALL_CLASSIFIERS.find(({ matches }) => matches(pathname))?.counter;
@@ -332,7 +334,10 @@ test("repository explorer cards use latest commit ordering and omit visibility l
   await expect(explorerSurface.getByText("Newest branch-head commits first")).toBeVisible();
   await expect(explorerSurface.getByText(/^(?:Private|Public)$/)).toHaveCount(0);
   await expect(
-    explorerSurface.getByRole("heading", { name: expectedNames[0], exact: true }),
+    explorerSurface.getByRole("heading", {
+      name: expectedNames[0],
+      exact: true,
+    }),
   ).toBeVisible();
   await expect
     .poll(async () => explorerSurface.locator("h3").count())
@@ -580,12 +585,16 @@ test("sidebar context menus own tree actions and topic deletion", async ({ page,
     await expect(projectRow).toBeVisible({ timeout: 30_000 });
     await projectRow.scrollIntoViewIfNeeded();
     await projectRow.click({ button: "right" });
-    const manageProject = page.getByRole("menuitem", { name: "Manage Project" });
+    const manageProject = page.getByRole("menuitem", {
+      name: "Manage Project",
+    });
     await expect(manageProject).toBeVisible({ timeout: 5_000 });
     await manageProject.click();
     const projectDialog = page.getByTestId("project-assignment-dialog");
     await expect(
-      projectDialog.getByRole("button", { name: "Remove topic from all repos" }),
+      projectDialog.getByRole("button", {
+        name: "Remove topic from all repos",
+      }),
     ).toBeVisible();
     await expect(page.locator("text=Create topics from a repository menu")).toHaveCount(0);
     await projectDialog.getByRole("button", { name: "Remove topic from all repos" }).click();
@@ -870,7 +879,13 @@ async function* liveOpenPullRequests(request: APIRequestContext): AsyncGenerator
     const prsPayload = (await response.json()) as ApiPullRequest[];
     assert(Array.isArray(prsPayload), `PR list for ${repo.full_name} is not an array`);
     for (const pr of prsPayload) {
-      yield { owner, name, fullName: repo.full_name, number: pr.number, title: pr.title };
+      yield {
+        owner,
+        name,
+        fullName: repo.full_name,
+        number: pr.number,
+        title: pr.title,
+      };
     }
   }
 }
@@ -1081,7 +1096,10 @@ async function discoverLabeledPullRequest(
   return {
     ...temporaryPullRequest,
     label,
-    cleanup: { kind: "temporary-pr-and-label", branchName: temporaryPullRequest.branchName },
+    cleanup: {
+      kind: "temporary-pr-and-label",
+      branchName: temporaryPullRequest.branchName,
+    },
   };
 }
 
@@ -1302,7 +1320,9 @@ async function openSidebarAssignmentDialog(page: Page, repoFullName: string): Pr
   await page
     .getByTestId(`sidebar-repo-${normalizedRepoTestId(repoFullName)}`)
     .click({ button: "right" });
-  const manageProjects = page.getByRole("menuitem", { name: "Manage Projects" });
+  const manageProjects = page.getByRole("menuitem", {
+    name: "Manage Projects",
+  });
   await expect(manageProjects).toBeVisible({ timeout: 5_000 });
   await manageProjects.click();
   const dialog = page.getByTestId("project-assignment-dialog");
@@ -1350,7 +1370,9 @@ async function assertVisibleRowsCarryLabel(
           { labelTestId, labelName },
         );
       },
-      { message: `Every visible row must contain the exact label ${labelName}` },
+      {
+        message: `Every visible row must contain the exact label ${labelName}`,
+      },
     )
     .toBe(0);
 }
@@ -1381,7 +1403,10 @@ async function cachedIssueCandidate(page: Page, repo: Repo): Promise<CachedInbox
       body: IssueSchema.parse(issue).body,
       compositeId: `issue-${repo.full_name}-${issue.number}`,
       comments: issue.comments,
-      labels: issue.labels.map((label) => ({ name: label.name, color: label.color })),
+      labels: issue.labels.map((label) => ({
+        name: label.name,
+        color: label.color,
+      })),
       type: "issue",
     };
   }
@@ -1413,7 +1438,10 @@ async function cachedPRCandidate(page: Page, repo: Repo): Promise<CachedInboxIte
       repoFullName: repo.full_name,
       body: pr.body,
       comments: typeof pr.comments === "number" ? pr.comments : undefined,
-      labels: pr.labels.map((label) => ({ name: label.name, color: label.color })),
+      labels: pr.labels.map((label) => ({
+        name: label.name,
+        color: label.color,
+      })),
       type: "pr",
       compositeId: `pr-${repo.full_name}-${pr.number}`,
     };
@@ -1521,7 +1549,9 @@ test("real PR detail layout can be resized without obscuring security sidebar", 
 
   await page.mouse.move(handleBox.x + handleBox.width / 2, handleBox.y + handleBox.height / 2);
   await page.mouse.down();
-  await page.mouse.move(handleBox.x - 150, handleBox.y + handleBox.height / 2, { steps: 12 });
+  await page.mouse.move(handleBox.x - 150, handleBox.y + handleBox.height / 2, {
+    steps: 12,
+  });
   await page.mouse.up();
 
   const rightBoxAfter = await rightPanel.boundingBox();
@@ -1604,7 +1634,9 @@ async function assertLiveSecurityPresentation(
   ] as const) {
     const row = sidebar.locator("li").filter({ hasText: label });
     await expect(
-      row.getByText(state.configured ? String(state.open) : "Not enabled", { exact: true }),
+      row.getByText(state.configured ? String(state.open) : "Not enabled", {
+        exact: true,
+      }),
     ).toBeVisible();
   }
   const allEnabled =
@@ -1648,7 +1680,9 @@ async function assertLiveTelemetryPresentation(
   ).toBeVisible();
   const sidebar = page.getByTestId("pr-detail-sidebar");
   await expect(
-    sidebar.getByText(`CI Check suites (${truth.runs.length})`, { exact: true }),
+    sidebar.getByText(`CI Check suites (${truth.runs.length})`, {
+      exact: true,
+    }),
   ).toBeVisible();
   await assertLiveSecurityPresentation(sidebar, truth.alerts);
   for (const [index, run] of truth.runs.entries()) {
@@ -1672,12 +1706,16 @@ async function assertLiveTelemetryPresentation(
     }
     await expect(
       sidebar
-        .getByText(run.name === null ? "Unattributed check suite" : run.name, { exact: true })
+        .getByText(run.name === null ? "Unattributed check suite" : run.name, {
+          exact: true,
+        })
         .first(),
     ).toBeVisible();
     await expect(
       sidebar
-        .getByText(run.conclusion === null ? run.status : run.conclusion, { exact: true })
+        .getByText(run.conclusion === null ? run.status : run.conclusion, {
+          exact: true,
+        })
         .first(),
     ).toBeVisible();
   }
@@ -1906,7 +1944,10 @@ async function listLiveItemNumbers(
     { headers: githubApiHeaders() },
   );
   assertResponseOk(response, `Independent GitHub ${kind} list for ${fullName}`);
-  const items = (await response.json()) as { number: number; pull_request?: unknown }[];
+  const items = (await response.json()) as {
+    number: number;
+    pull_request?: unknown;
+  }[];
   return {
     numbers: items
       .filter((item) => kind === "prs" || item.pull_request === undefined)
@@ -1923,7 +1964,10 @@ test("live synchronization and list routes share the conditional cache and advan
   const root = `/api/github/repos/${repo.full_name}`;
   const before = await request.post(`${root}/sync`);
   assertResponseOk(before, "First live repository synchronization");
-  const first = (await before.json()) as { success: boolean; lastSynced: string };
+  const first = (await before.json()) as {
+    success: boolean;
+    lastSynced: string;
+  };
   expect(first.success).toBe(true);
   for (const kind of ["issues", "prs"] as const) {
     const truth = await listLiveItemNumbers(request, repo.full_name, kind);
@@ -1940,12 +1984,19 @@ test("live synchronization and list routes share the conditional cache and advan
   }
   const after = await request.post(`${root}/sync`);
   assertResponseOk(after, "Second live repository synchronization");
-  const second = (await after.json()) as { success: boolean; lastSynced: string };
+  const second = (await after.json()) as {
+    success: boolean;
+    lastSynced: string;
+  };
   expect(second.success).toBe(true);
   expect(Date.parse(second.lastSynced)).toBeGreaterThan(Date.parse(first.lastSynced));
   const logs = await request.get("/api/github/sync-logs");
   assertResponseOk(logs, "Live synchronization logs");
-  const entries = (await logs.json()) as { repo: string; type: string; message: string }[];
+  const entries = (await logs.json()) as {
+    repo: string;
+    type: string;
+    message: string;
+  }[];
   expect(
     entries
       .filter((entry) => entry.repo === repo.full_name && entry.type === "304_HIT")
@@ -1985,14 +2036,22 @@ async function liveReviewThreads(request: APIRequestContext, selection: OpenPRSe
     headers: githubApiHeaders(),
     data: {
       query: `query($owner:String!,$name:String!,$number:Int!){repository(owner:$owner,name:$name){pullRequest(number:$number){reviewThreads(first:100){totalCount nodes{id isResolved isOutdated path line startLine}}}}}`,
-      variables: { owner: selection.owner, name: selection.name, number: selection.number },
+      variables: {
+        owner: selection.owner,
+        name: selection.name,
+        number: selection.number,
+      },
     },
   });
   assertResponseOk(response, "Independent live GitHub review threads");
   const body = (await response.json()) as {
     errors?: unknown[];
     data?: {
-      repository: { pullRequest: { reviewThreads: { totalCount: number; nodes: ThreadTruth[] } } };
+      repository: {
+        pullRequest: {
+          reviewThreads: { totalCount: number; nodes: ThreadTruth[] };
+        };
+      };
     };
   };
   expect(body.errors).toBeUndefined();
@@ -2121,7 +2180,10 @@ async function removeLiveTestComment(
         { headers: githubApiHeaders() },
       );
       assertResponseOk(response, "Cleanup lookup for temporary live integration comment");
-      const comments = (await response.json()) as { id: number; body: string }[];
+      const comments = (await response.json()) as {
+        id: number;
+        body: string;
+      }[];
       id = comments.find((comment) => comment.body === body)?.id;
       if (id !== undefined || comments.length < 100) {
         break;
@@ -2203,7 +2265,7 @@ for (const kind of ["issues", "prs"] as const) {
   test(`live ${kind} detail reports an actual comment transport failure`, async ({
     page,
     request,
-  }) => {
+  }, testInfo) => {
     const target = await ownedCommentTarget(request, kind);
     await page.route(
       `**/api/github/repos/${target.fullName}/issues/${target.number}/comments`,
@@ -2212,8 +2274,13 @@ for (const kind of ["issues", "prs"] as const) {
       },
     );
     await openLiveCommentTarget(page, target, kind);
-    await expect(page.getByRole("alert", { name: "Comments unavailable" })).toBeVisible();
+    const failure = page.getByRole("alert", { name: "Comments unavailable" });
+    await expect(failure).toBeVisible();
+    await expect(failure).toContainText(/Failed to load comments:/);
     await expect(page.getByRole("status", { name: "Comment count unavailable" })).toBeVisible();
+    await failure.screenshot({
+      path: testInfo.outputPath("comments-unavailable.png"),
+    });
   });
 }
 
@@ -2293,7 +2360,9 @@ test("repo right-click menu can create a project containing that repo", async ({
       .getByTestId(`sidebar-repo-${normalizedRepoTestId(projectRepo)}`)
       .click({ button: "right" });
     await expect(page.getByTestId("context-open-github")).toHaveAttribute("href", projectRepoUrl);
-    const manageProjects = page.getByRole("menuitem", { name: "Manage Projects" });
+    const manageProjects = page.getByRole("menuitem", {
+      name: "Manage Projects",
+    });
     await expect(manageProjects).toBeVisible({ timeout: 5_000 });
     await manageProjects.click();
     const dialog = page.getByTestId("project-assignment-dialog");
@@ -2387,7 +2456,10 @@ async function liveGraphQL<T>(
     data: { query, variables },
   });
   assertResponseOk(response, "Read GitHub control-plane truth");
-  const payload = (await response.json()) as { data?: T; errors?: { message: string }[] };
+  const payload = (await response.json()) as {
+    data?: T;
+    errors?: { message: string }[];
+  };
   assert(
     (payload.errors === undefined || payload.errors.length === 0) &&
       payload.data !== undefined &&
@@ -2399,7 +2471,9 @@ async function liveGraphQL<T>(
 
 async function liveControlRepository(request: APIRequestContext, fullName: string) {
   const [owner, repo] = fullName.split("/");
-  const result = await liveGraphQL<{ repository: LiveControlRepository | null }>(
+  const result = await liveGraphQL<{
+    repository: LiveControlRepository | null;
+  }>(
     request,
     `query ($owner: String!, $repo: String!) {
       repository(owner: $owner, name: $repo) {
@@ -2427,7 +2501,9 @@ async function openLiveControlPlane(page: Page, fullName: string) {
   await page.getByTestId(`repo-card-${fullName}`).click();
   await page.getByRole("button", { name: /Control Plane/ }).click();
   const controlPlane = page.getByTestId("repo-control-plane");
-  await expect(controlPlane.getByText("GitHub Active Work")).toBeVisible({ timeout: 120_000 });
+  await expect(controlPlane.getByText("GitHub Active Work")).toBeVisible({
+    timeout: 120_000,
+  });
   await expect(controlPlane.getByText("Linked PRs")).toBeVisible();
   await expect(controlPlane.getByText("Local Resume")).toBeVisible();
   await expect(controlPlane.getByText("QC Health")).toBeVisible();
@@ -2457,7 +2533,9 @@ async function assertLiveControlClaims(controlPlane: Locator, expected: LiveCont
     ).toBeVisible();
 
     for (const issue of pr.closingIssuesReferences.nodes) {
-      const linkedPacket = packets.filter({ hasText: `#${issue.number} ${issue.title}` });
+      const linkedPacket = packets.filter({
+        hasText: `#${issue.number} ${issue.title}`,
+      });
       await expect(linkedPacket).toHaveCount(1);
       await expect(linkedPacket).toBeVisible();
     }
@@ -2488,13 +2566,17 @@ test("repo control plane answers live active-work, PR claim, local resume, and Q
       encoding: "utf8",
     }).trim(),
   );
-  const branch = execFileSync("git", ["branch", "--show-current"], { encoding: "utf8" }).trim();
+  const branch = execFileSync("git", ["branch", "--show-current"], {
+    encoding: "utf8",
+  }).trim();
   const controlPlane = await openLiveControlPlane(page, fullName);
   await assertLiveControlClaims(controlPlane, expected);
   const local = controlPlane.getByText("Local Resume", { exact: true }).locator("..");
   await expect(local.getByText(root, { exact: true })).toBeVisible();
   await expect(
-    local.getByText(branch.length === 0 ? "no branch" : branch, { exact: true }),
+    local.getByText(branch.length === 0 ? "no branch" : branch, {
+      exact: true,
+    }),
   ).toBeVisible();
 });
 
@@ -2504,7 +2586,9 @@ interface LiveClaimRepositoryPage {
       nodes: {
         nameWithOwner: string;
         isArchived: boolean;
-        pullRequests: { nodes: { closingIssuesReferences: { nodes: { number: number }[] } }[] };
+        pullRequests: {
+          nodes: { closingIssuesReferences: { nodes: { number: number }[] } }[];
+        };
       }[];
       pageInfo: { hasNextPage: boolean; endCursor: string | null };
     };

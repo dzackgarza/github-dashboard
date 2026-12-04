@@ -15,9 +15,33 @@ it("rejects a malformed comment at the response parser used by issue and PR deta
     /Invalid response payload: 0\.id/,
   );
   const failure = await readCommentsResult(Promise.resolve(Response.json([invalid])));
-  expect(failure).toEqual({ error: expect.stringMatching(/Failed to load comments:.*0\.id/) });
-  expect(failure).not.toHaveProperty("comments");
+  expect(failure.kind).toBe("unavailable");
+  if (failure.kind !== "unavailable") {
+    throw new Error("Malformed comment was accepted");
+  }
+  expect(failure.reason).toBe("invalid_payload");
   await expect(readPayload(Response.json(invalid), CommentSchema)).rejects.toThrow(
     /Invalid response payload: id/,
   );
+});
+
+it("distinguishes a verified empty comment list from HTTP and transport failures", async () => {
+  const empty = await readCommentsResult(Promise.resolve(Response.json([])));
+  expect(empty.kind).toBe("ready");
+  if (empty.kind !== "ready") {
+    throw new Error("Verified empty comments were rejected");
+  }
+  expect(empty.comments.length).toBe(0);
+  const http = await readCommentsResult(Promise.resolve(new Response(null, { status: 503 })));
+  expect(http.kind).toBe("unavailable");
+  if (http.kind !== "unavailable") {
+    throw new Error("HTTP error was accepted");
+  }
+  expect(http.reason).toBe("http");
+  const transport = await readCommentsResult(Promise.reject(new TypeError("disconnected")));
+  expect(transport.kind).toBe("unavailable");
+  if (transport.kind !== "unavailable") {
+    throw new Error("Transport error was accepted");
+  }
+  expect(transport.reason).toBe("transport");
 });

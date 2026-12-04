@@ -41,7 +41,10 @@ export const IssueSchema = z.object({
   labels: z.array(LabelSchema),
 }) satisfies z.ZodType<Issue>;
 const SecurityClassSchema = z.discriminatedUnion("configured", [
-  z.strictObject({ configured: z.literal(true), open: z.number().int().nonnegative() }),
+  z.strictObject({
+    configured: z.literal(true),
+    open: z.number().int().nonnegative(),
+  }),
   z.strictObject({ configured: z.literal(false) }),
 ]);
 const SecurityAlertsSchema = z
@@ -157,7 +160,10 @@ export const ConfigResponseSchema = z.object({
   configured: z.boolean(),
   user: UserSchema.nullable(),
 });
-export const SyncResponseSchema = z.object({ success: z.literal(true), lastSynced: z.string() });
+export const SyncResponseSchema = z.object({
+  success: z.literal(true),
+  lastSynced: z.string(),
+});
 export const TopicsResponseSchema = z.object({
   success: z.literal(true),
   topics: z.array(z.string()),
@@ -281,17 +287,41 @@ export async function readPayload<T>(response: Response, schema: z.ZodType<T>): 
   return result.data;
 }
 
-export async function readCommentsResult(
-  request: Promise<Response>,
-): Promise<{ comments: Comment[] } | { error: string }> {
+export type CommentLoadResult =
+  | { kind: "ready"; comments: Comment[] }
+  | {
+      kind: "unavailable";
+      reason: "transport" | "http" | "invalid_payload";
+      error: string;
+    };
+
+export async function readCommentsResult(request: Promise<Response>): Promise<CommentLoadResult> {
+  let response: Response;
   try {
-    const response = await request;
-    if (!response.ok) {
-      throw new Error(`Comments endpoint failed with ${response.status}`);
-    }
-    return { comments: await readPayload(response, z.array(CommentSchema)) };
+    response = await request;
   } catch (err) {
     return {
+      kind: "unavailable",
+      reason: "transport",
+      error: `Failed to load comments: ${err instanceof Error ? err.message : String(err)}`,
+    };
+  }
+  if (!response.ok) {
+    return {
+      kind: "unavailable",
+      reason: "http",
+      error: `Failed to load comments: Comments endpoint failed with ${response.status}`,
+    };
+  }
+  try {
+    return {
+      kind: "ready",
+      comments: await readPayload(response, z.array(CommentSchema)),
+    };
+  } catch (err) {
+    return {
+      kind: "unavailable",
+      reason: "invalid_payload",
       error: `Failed to load comments: ${err instanceof Error ? err.message : String(err)}`,
     };
   }

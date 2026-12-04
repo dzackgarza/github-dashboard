@@ -10,8 +10,13 @@ import {
 } from "lucide-react";
 import React, { useCallback, useEffect, useState } from "react";
 import { useWorkspace } from "../context/WorkspaceContext";
-import { CommentSchema, readCommentsResult, readPayload } from "../lib/githubPayload";
-import type { Comment, Issue } from "../types";
+import {
+  type CommentLoadResult,
+  CommentSchema,
+  readCommentsResult,
+  readPayload,
+} from "../lib/githubPayload";
+import type { Issue } from "../types";
 import MarkdownViewer from "./MarkdownViewer";
 import { WorkspaceBreadcrumbs } from "./WorkspacePrimitives";
 
@@ -32,28 +37,19 @@ export default function IssueDetailView({
   const { openRepo, openProject, openRepositoryExplorer, projectTags } = useWorkspace();
   const repoProjects = projectTags.filter((project) => project.repos.includes(fullName));
 
-  const [comments, setComments] = useState<Comment[]>([]);
-  const [loadingComments, setLoadingComments] = useState(false);
-  const [commentsError, setCommentsError] = useState<string | null>(null);
+  const [commentState, setCommentState] = useState<CommentLoadResult | { kind: "loading" }>({
+    kind: "loading",
+  });
   const [newCommentBody, setNewCommentBody] = useState("");
   const [postingComment, setPostingComment] = useState(false);
   const [postCommentError, setPostCommentError] = useState<string | null>(null);
 
   const fetchComments = useCallback(async () => {
-    setLoadingComments(true);
-    setCommentsError(null);
-    try {
-      const result = await readCommentsResult(
-        fetch(`/api/github/repos/${owner}/${repoName}/issues/${issue.number}/comments`),
-      );
-      if ("error" in result) {
-        setCommentsError(result.error);
-      } else {
-        setComments(result.comments);
-      }
-    } finally {
-      setLoadingComments(false);
-    }
+    setCommentState({ kind: "loading" });
+    const result = await readCommentsResult(
+      fetch(`/api/github/repos/${owner}/${repoName}/issues/${issue.number}/comments`),
+    );
+    setCommentState(result);
   }, [owner, repoName, issue.number]);
 
   useEffect(() => {
@@ -78,8 +74,8 @@ export default function IssueDetailView({
       if (!res.ok) {
         throw new Error(`Comment post failed with ${res.status}`);
       }
-      const posted = await readPayload(res, CommentSchema);
-      setComments((prev) => [...prev, posted]);
+      await readPayload(res, CommentSchema);
+      await fetchComments();
       setNewCommentBody("");
       await onRefreshItem();
     } catch (err) {
@@ -139,7 +135,20 @@ export default function IssueDetailView({
 
             <span className="flex items-center gap-1 font-mono">
               <MessageSquare size={12} className="text-gray-500" />
-              {comments.length} Comments
+              {commentState.kind === "ready" ? (
+                `${commentState.comments.length} Comments`
+              ) : (
+                <span
+                  role="status"
+                  aria-label={
+                    commentState.kind === "loading"
+                      ? "Loading comment count"
+                      : "Comment count unavailable"
+                  }
+                >
+                  {commentState.kind === "loading" ? "Loading comments" : "Comments unavailable"}
+                </span>
+              )}
             </span>
             {repoProjects.map((project) => (
               <button
@@ -208,19 +217,22 @@ export default function IssueDetailView({
             </span>
           </div>
 
-          {commentsError !== null && (
-            <div className="mb-4 text-xs text-red-400 border border-red-900/60 rounded px-3 py-2">
-              {commentsError}
+          {commentState.kind === "unavailable" ? (
+            <div
+              role="alert"
+              aria-label="Comments unavailable"
+              className="mb-4 text-xs text-red-400 border border-red-900/60 rounded px-3 py-2"
+            >
+              {commentState.error}
             </div>
-          )}
-          {loadingComments ? (
+          ) : commentState.kind === "loading" ? (
             <div className="flex flex-col items-center justify-center py-10 gap-2.5">
               <Loader2 className="animate-spin text-[#007acc]" size={24} />
               <div className="text-xs text-gray-500 font-mono">
                 Synchronizing telemetry discussion threads...
               </div>
             </div>
-          ) : comments.length === 0 ? (
+          ) : commentState.comments.length === 0 ? (
             <div className="text-center py-10 border border-dashed border-gray-800/60 rounded-md text-gray-500 select-none">
               <MessageSquare size={26} className="mx-auto text-gray-600 mb-2" />
               <div className="text-xs">No comments recorded on this issue yet.</div>
@@ -230,7 +242,7 @@ export default function IssueDetailView({
             </div>
           ) : (
             <div className="space-y-4">
-              {comments.map((comment) => (
+              {commentState.comments.map((comment) => (
                 <div
                   key={comment.id}
                   className="border border-gray-800/80 rounded bg-[#1e1e20] overflow-hidden hover:border-gray-700/60 transition-colors"

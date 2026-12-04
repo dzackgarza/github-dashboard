@@ -17,6 +17,7 @@ import { Panel, Group as PanelGroup, Separator as PanelResizeHandle } from "reac
 import * as z from "zod";
 import { useWorkspace } from "../context/WorkspaceContext";
 import {
+  type CommentLoadResult,
   CommentSchema,
   type PRReviewThread,
   PullRequestDetailSchema,
@@ -25,7 +26,7 @@ import {
   readErrorMessage,
   readPayload,
 } from "../lib/githubPayload";
-import type { Comment, DiffFile, PullRequest } from "../types";
+import type { DiffFile, PullRequest } from "../types";
 import { CheckSuiteIndicator, CIRunLabel, CIStatusBadge } from "./CheckSuitePresentation";
 import MarkdownViewer from "./MarkdownViewer";
 import ReviewThreadLocation from "./ReviewThreadLocation";
@@ -50,9 +51,9 @@ export default function PRDetailView({ owner, repoName, pr, onRefreshItem }: PRD
   const [loading, setLoading] = useState(true);
   const [prDetailError, setPrDetailError] = useState<string | null>(null);
 
-  const [comments, setComments] = useState<Comment[]>([]);
-  const [loadingComments, setLoadingComments] = useState(false);
-  const [commentsError, setCommentsError] = useState<string | null>(null);
+  const [commentState, setCommentState] = useState<CommentLoadResult | { kind: "loading" }>({
+    kind: "loading",
+  });
   const [newCommentBody, setNewCommentBody] = useState("");
   const [postingComment, setPostingComment] = useState(false);
   const [postCommentError, setPostCommentError] = useState<string | null>(null);
@@ -91,20 +92,11 @@ export default function PRDetailView({ owner, repoName, pr, onRefreshItem }: PRD
   }, [owner, repoName, pr.number]);
 
   const fetchComments = useCallback(async () => {
-    setLoadingComments(true);
-    setCommentsError(null);
-    try {
-      const result = await readCommentsResult(
-        fetch(`/api/github/repos/${owner}/${repoName}/issues/${pr.number}/comments`),
-      );
-      if ("error" in result) {
-        setCommentsError(result.error);
-      } else {
-        setComments(result.comments);
-      }
-    } finally {
-      setLoadingComments(false);
-    }
+    setCommentState({ kind: "loading" });
+    const result = await readCommentsResult(
+      fetch(`/api/github/repos/${owner}/${repoName}/issues/${pr.number}/comments`),
+    );
+    setCommentState(result);
   }, [owner, repoName, pr.number]);
 
   const fetchReviewThreads = useCallback(async () => {
@@ -174,8 +166,8 @@ export default function PRDetailView({ owner, repoName, pr, onRefreshItem }: PRD
       if (!res.ok) {
         throw new Error(`Comment post failed with ${res.status}`);
       }
-      const posted = await readPayload(res, CommentSchema);
-      setComments((prev) => [...prev, posted]);
+      await readPayload(res, CommentSchema);
+      await fetchComments();
       setNewCommentBody("");
       await onRefreshItem();
     } catch (err) {
@@ -297,7 +289,21 @@ export default function PRDetailView({ owner, repoName, pr, onRefreshItem }: PRD
             }`}
           >
             <MessageSquare size={13} />
-            Conversation Threads ({comments.length + 1})
+            Conversation Threads{" "}
+            {commentState.kind === "ready" ? (
+              `(${commentState.comments.length + 1})`
+            ) : (
+              <span
+                role="status"
+                aria-label={
+                  commentState.kind === "loading"
+                    ? "Loading comment count"
+                    : "Comment count unavailable"
+                }
+              >
+                {commentState.kind === "loading" ? "Loading" : "Unavailable"}
+              </span>
+            )}
           </button>
           <button
             onClick={() => setActiveSubTab("diff")}
@@ -389,22 +395,25 @@ export default function PRDetailView({ owner, repoName, pr, onRefreshItem }: PRD
                     </span>
                   </div>
 
-                  {commentsError !== null && (
-                    <div className="mb-4 text-xs text-red-400 border border-red-900/60 rounded px-3 py-2">
-                      {commentsError}
+                  {commentState.kind === "unavailable" ? (
+                    <div
+                      role="alert"
+                      aria-label="Comments unavailable"
+                      className="mb-4 text-xs text-red-400 border border-red-900/60 rounded px-3 py-2"
+                    >
+                      {commentState.error}
                     </div>
-                  )}
-                  {loadingComments ? (
+                  ) : commentState.kind === "loading" ? (
                     <div className="flex items-center justify-center py-8">
                       <Loader2 className="animate-spin text-gray-500" size={20} />
                     </div>
-                  ) : comments.length === 0 ? (
+                  ) : commentState.comments.length === 0 ? (
                     <div className="text-center py-8 border border-dashed border-gray-800/60 rounded bg-[#1f1f21]/30 text-gray-500 text-xs select-none">
                       No timeline discussions are posted yet.
                     </div>
                   ) : (
                     <div className="space-y-4">
-                      {comments.map((comment) => (
+                      {commentState.comments.map((comment) => (
                         <div
                           key={comment.id}
                           className="border border-gray-800/80 rounded bg-[#1e1e20] overflow-hidden"
