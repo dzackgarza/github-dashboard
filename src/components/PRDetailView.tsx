@@ -360,7 +360,9 @@ export default function PRDetailView({ owner, repoName, pr, onRefreshItem }: PRD
         </div>
       ) : prDetailError !== null || !ciStatus ? (
         <div className="flex-1 flex items-center justify-center px-6 text-center text-xs text-red-400">
-          {prDetailError ?? "Pull request security telemetry is unavailable."}
+          {prDetailError === null
+            ? "Pull request security telemetry is unavailable."
+            : prDetailError}
         </div>
       ) : (
         <PanelGroup orientation="horizontal" className="flex-1 min-h-0 flex overflow-hidden">
@@ -715,7 +717,7 @@ export default function PRDetailView({ owner, repoName, pr, onRefreshItem }: PRD
                                 <div className="text-[9px] text-[#007acc] border-b border-gray-900 pb-1 mb-1 font-bold">
                                   TERMINAL SNAPSHOT ({run.elapsed}):
                                 </div>
-                                {run.logs ?? "Workflow logs not loaded."}
+                                {run.logs === undefined ? "Workflow logs not loaded." : run.logs}
                               </div>
                             )}
                           </div>

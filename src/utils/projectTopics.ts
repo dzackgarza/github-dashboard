@@ -45,9 +45,12 @@ export function deriveProjectTagsFromRepos(repos: RepoTopicsSource[]): ProjectTa
 
   repos.forEach((repo) => {
     repo.topics.forEach((topic) => {
-      const reposForTopic = repoNamesByTopic.get(topic) ?? [];
-      reposForTopic.push(repo.full_name);
-      repoNamesByTopic.set(topic, reposForTopic);
+      const reposForTopic = repoNamesByTopic.get(topic);
+      if (reposForTopic === undefined) {
+        repoNamesByTopic.set(topic, [repo.full_name]);
+      } else {
+        reposForTopic.push(repo.full_name);
+      }
     });
   });
 

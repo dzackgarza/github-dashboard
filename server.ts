@@ -72,7 +72,7 @@ interface RepositoryFromApi {
   owner: RepoOwner;
   updated_at: string;
   topics: string[];
-  open_issues_count?: number;
+  open_issues_count: number;
 }
 
 interface RepositoryForWorkspace extends RepositoryFromApi {
@@ -532,6 +532,7 @@ async function normalizeRepositoriesForWorkspace(repos: RepositoryFromApi[]): Pr
   const enriched = await pMap(
     activeRepositoriesFromApi(repos),
     async (repo): Promise<RepositoryForWorkspace> => {
+      assert(Number.isSafeInteger(repo.open_issues_count) && repo.open_issues_count >= 0, `Repository ${repo.full_name} must report a nonnegative open-issue count.`);
       const branchHeads = await fetchBranchHeadCommits(repo.full_name);
       return {
         ...repo,
@@ -1054,6 +1055,9 @@ app.get("/api/github/repos/:owner/:repo/prs/:number/review-threads", asyncHandle
     .filter((thread) => !thread.isResolved)
     .map((thread) => {
       const firstComment = thread.comments?.nodes?.[0];
+      if (firstComment?.author) {
+        assert(typeof firstComment.author.avatar_url === "string", "Review thread author must include an avatar URL.");
+      }
 
       return {
         id: thread.id,
@@ -1069,7 +1073,7 @@ app.get("/api/github/repos/:owner/:repo/prs/:number/review-threads", asyncHandle
               user: firstComment.author
                 ? {
                     login: firstComment.author.login,
-                    avatar_url: firstComment.author.avatar_url ?? "",
+                    avatar_url: firstComment.author.avatar_url,
                     html_url: firstComment.author.url
                   }
                 : {
@@ -1301,13 +1305,13 @@ function buildPrDetailPayload(prNumber: number, pr: PRFromApi, prFiles: DiffFile
     status: file.status,
     additions: file.additions,
     deletions: file.deletions,
-    code: file.patch ?? null
+    code: file.patch === undefined ? null : file.patch
   } satisfies GitFile));
 
   return {
     number: prNumber,
     title: pr.title,
-    body: pr.body ?? "",
+    body: pr.body,
     state: pr.state,
     html_url: pr.html_url,
     user: pr.user,
@@ -1320,7 +1324,7 @@ function buildPrDetailPayload(prNumber: number, pr: PRFromApi, prFiles: DiffFile
     ci_status: {
       state: ciStatus.state,
       runs: ciStatus.runs,
-      unresolved_threads_count: pr.review_comments ?? 0,
+      review_comment_count: pr.review_comments,
       security_alerts: ciStatus.security_alerts
     }
   };
@@ -1342,6 +1346,9 @@ app.get("/api/github/repos/:owner/:repo/prs/:number/details", asyncHandler(async
     return res.status(502).json({ error: "GitHub PR detail request failed." });
   }
 
+  if (!Number.isSafeInteger(prDetailsRes.data.review_comments) || prDetailsRes.data.review_comments < 0) {
+    return res.status(502).json({ error: "GitHub PR detail response lacks a valid review-comment count." });
+  }
   const headSha = prDetailsRes.data.head?.sha;
   assert(typeof headSha === "string" && headSha.length > 0, "GitHub pull request response must include head.sha.");
 
@@ -1400,7 +1407,7 @@ app.put("/api/github/repos/:owner/:repo/topics", asyncHandler(async (req, res) =
 
   updateCachedRepoTopics(fullName, response.data.names);
   syncTimestamps[fullName] = new Date().toISOString();
-  addLog(fullName, "SUCCESS", `Updated GitHub repository topics to: ${response.data.names.join(", ") || "(none)"}.`);
+  addLog(fullName, "SUCCESS", `Updated GitHub repository topics to: ${JSON.stringify(response.data.names)}.`);
   return res.json({ success: true, topics: response.data.names });
 }));
 
@@ -1609,7 +1616,4 @@ async function startServer(): Promise<void> {
 
 }
 
-startServer().catch((err: unknown) => {
-  console.error(err);
-  return process.exit(1);
-});
+await startServer();

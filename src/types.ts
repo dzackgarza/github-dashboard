@@ -35,7 +35,7 @@ export interface Repo {
   updated_at: string;
   latest_commit_at: string | null;
   topics: string[];
-  open_issues_count?: number;
+  open_issues_count: number;
 }
 
 export interface Issue {
@@ -79,7 +79,7 @@ export interface SecurityAlerts {
 export interface CIStatus {
   state: "success" | "failure" | "pending";
   runs: CIRun[];
-  unresolved_threads_count: number;
+  review_comment_count: number;
   security_alerts: SecurityAlerts;
 }
 

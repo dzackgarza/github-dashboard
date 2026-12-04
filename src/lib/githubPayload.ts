@@ -70,7 +70,7 @@ const CIStatusSchema = z.object({
       logs: z.string().optional(),
     }),
   ),
-  unresolved_threads_count: z.number().int().nonnegative(),
+  review_comment_count: z.number().int().nonnegative(),
   security_alerts: SecurityAlertsSchema,
 });
 const DiffFileSchema = z.object({
@@ -130,7 +130,7 @@ export const RepoSchema = z.object({
   updated_at: z.string(),
   latest_commit_at: z.string().nullable(),
   topics: z.array(z.string()),
-  open_issues_count: z.number().int().nonnegative().optional(),
+  open_issues_count: z.number().int().nonnegative(),
 }) satisfies z.ZodType<Repo>;
 export const RateLimitSchema = z.object({
   limit: z.number(),

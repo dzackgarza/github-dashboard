@@ -39,6 +39,7 @@ import type {
 import { invariant } from "../utils/invariant";
 import { toMarkdownExcerpt } from "../utils/markdownExcerpt";
 import {
+  formatCommentCount,
   LabelFilterSelect,
   ProjectAssignmentDialog,
   ProjectCard,
@@ -91,7 +92,11 @@ export default function RepositoryExplorer({ panelParams }: RepositoryExplorerPr
     setSelectedProjectFilter,
   } = useWorkspace();
 
-  const panelMode = panelParams?.explorerMode ?? "repositories";
+  invariant(
+    panelParams?.explorerMode !== undefined,
+    "Repository explorer requires an explicit panel mode.",
+  );
+  const panelMode = panelParams.explorerMode;
   const selectedRepoFullName =
     panelMode === "repo" ? panelParams?.repoFullName : activeRepoFullName;
   const selectedProjectId =
@@ -107,7 +112,7 @@ export default function RepositoryExplorer({ panelParams }: RepositoryExplorerPr
   const activeProjectDashboard = useMemo(
     () =>
       typeof selectedProjectId === "string" && selectedProjectId.length > 0
-        ? (projectTags.find((project) => project.id === selectedProjectId) ?? null)
+        ? projectTags.find((project) => project.id === selectedProjectId)
         : null,
     [selectedProjectId, projectTags],
   );
@@ -333,7 +338,7 @@ export default function RepositoryExplorer({ panelParams }: RepositoryExplorerPr
       const matchesQuery =
         normalizedQuery.length === 0 ||
         repo.full_name.toLowerCase().includes(normalizedQuery) ||
-        (repo.description || "").toLowerCase().includes(normalizedQuery);
+        repo.description.toLowerCase().includes(normalizedQuery);
       const matchesProject =
         selectedProjectFilter === "all" ||
         projectTags
@@ -539,7 +544,7 @@ export default function RepositoryExplorer({ panelParams }: RepositoryExplorerPr
                           <GitBranch size={11} /> Branch:
                         </span>
                         <span className="text-gray-300 text-right">
-                          {selectedCheckout.branch ?? "detached"}
+                          {selectedCheckout.branch === null ? "detached" : selectedCheckout.branch}
                         </span>
                       </div>
                       <div className="flex items-center justify-between gap-2">
@@ -811,12 +816,18 @@ export default function RepositoryExplorer({ panelParams }: RepositoryExplorerPr
                             Local Resume
                           </div>
                           <div className="text-xs text-white font-bold mt-2 break-all">
-                            {activeWork.local.checkout?.path ??
-                              activeWork.local.configError?.kind ??
-                              "no matching checkout"}
+                            {activeWork.local.checkout !== null
+                              ? activeWork.local.checkout.path
+                              : activeWork.local.configError !== null
+                                ? activeWork.local.configError.kind
+                                : "no matching checkout"}
                           </div>
                           <div className="text-[10px] text-gray-500 font-mono mt-1">
-                            {activeWork.local.checkout?.branch ?? "no branch"}
+                            {activeWork.local.checkout === null
+                              ? "no matching checkout"
+                              : activeWork.local.checkout.branch === null
+                                ? "no branch"
+                                : activeWork.local.checkout.branch}
                           </div>
                         </div>
                         <div className="bg-[#252526] border border-[#3e3e3e]/80 rounded p-3 min-w-0">
@@ -912,11 +923,13 @@ export default function RepositoryExplorer({ panelParams }: RepositoryExplorerPr
                                     Local Resumability
                                   </div>
                                   <div className="text-gray-300 break-all">
-                                    {packet.local?.path ?? "no local checkout"}
+                                    {packet.local === null
+                                      ? "no local checkout"
+                                      : packet.local.path}
                                   </div>
                                   <div className="text-gray-500 mt-1">
                                     {packet.local
-                                      ? `${packet.local.branch ?? "detached"} / ${packet.local.dirty || packet.local.untracked ? "uncommitted changes" : "worktree recorded"}`
+                                      ? `${packet.local.branch === null ? "detached" : packet.local.branch} / ${packet.local.dirty || packet.local.untracked ? "uncommitted changes" : "worktree recorded"}`
                                       : "scan has no match"}
                                   </div>
                                 </div>
@@ -963,7 +976,7 @@ export default function RepositoryExplorer({ panelParams }: RepositoryExplorerPr
                     project.repos.includes(repo.full_name),
                   );
                   const issueCount = projectRepos.reduce(
-                    (total, repo) => total + (repo.open_issues_count ?? 0),
+                    (total, repo) => total + repo.open_issues_count,
                     0,
                   );
                   return (
@@ -1011,10 +1024,7 @@ export default function RepositoryExplorer({ panelParams }: RepositoryExplorerPr
                 <div className="flex justify-between border-b border-[#2a2a2c] pb-1.5">
                   <span className="text-gray-500">Issues:</span>
                   <span className="text-gray-300">
-                    {activeProjectRepos.reduce(
-                      (total, repo) => total + (repo.open_issues_count ?? 0),
-                      0,
-                    )}
+                    {activeProjectRepos.reduce((total, repo) => total + repo.open_issues_count, 0)}
                   </span>
                 </div>
                 <div className="flex justify-between pt-0.5">
@@ -1358,8 +1368,7 @@ function renderIssueSection<T extends Issue | PullRequest>({
                 </div>
               </div>
               <span className="shrink-0 text-[10px] text-gray-500 font-mono">
-                Comments:{" "}
-                {typeof row.comments === "number" ? row.comments : (row.comments?.length ?? 0)}
+                {formatCommentCount(row.comments)}
               </span>
             </button>
           ))}

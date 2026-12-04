@@ -165,6 +165,20 @@ describe("PR check suite telemetry", () => {
     expect(body.ci_status.state).toBe(state);
   });
 
+  it("reports the review-comment count without misrepresenting it as unresolved threads", async () => {
+    const response = await details("checks-neutral");
+    expect(response.status).toBe(200);
+    const body = await response.json();
+    expect(body.ci_status.review_comment_count).toBe(5);
+    expect(body.ci_status.unresolved_threads_count).toBeUndefined();
+    const threads = await fetch(
+      baseUrl + "/api/github/repos/fixture/checks-neutral/prs/1/review-threads",
+    );
+    expect(await threads.json()).toEqual([]);
+    const missing = await details("missing-review-comment-count");
+    expect(missing.status).toBe(502);
+  });
+
   it("fails closed when the check suite count cannot be reconciled", async () => {
     const response = await details("checks-incomplete");
     expect(response.status).toBe(502);

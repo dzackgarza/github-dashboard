@@ -102,7 +102,6 @@ interface OpenPRSelection {
   fullName: string;
   number: number;
   title: string;
-  body: string;
 }
 
 interface OpenItemSelection {
@@ -111,7 +110,6 @@ interface OpenItemSelection {
   fullName: string;
   number: number;
   title: string;
-  body: string;
 }
 
 interface TemporaryPullRequestSelection extends OpenItemSelection {
@@ -830,7 +828,6 @@ async function discoverOpenPullRequest(
         fullName: repo.full_name,
         number: prsPayload[0].number,
         title: prsPayload[0].title,
-        body: prsPayload[0].body ?? "",
       };
     }
   }
@@ -874,7 +871,6 @@ async function discoverPullRequestWithUnconfiguredScanner(
         fullName: repo.full_name,
         number: pr.number,
         title: pr.title,
-        body: pr.body ?? "",
       };
     }
   }
@@ -899,7 +895,6 @@ async function discoverOpenIssue(request: APIRequestContext): Promise<OpenItemSe
         fullName: repo.full_name,
         number: issuesPayload[0].number,
         title: issuesPayload[0].title,
-        body: issuesPayload[0].body ?? "",
       };
     }
   }
@@ -980,7 +975,7 @@ async function openPullRequestPanel(page: Page, pr: OpenPRSelection): Promise<vo
 
 function itemSelectionFrom(
   repo: Repo,
-  item: Pick<ApiIssueLike, "number" | "title" | "body">,
+  item: Pick<ApiIssueLike, "number" | "title">,
 ): OpenItemSelection {
   const [owner, name] = repo.full_name.split("/");
   return {
@@ -989,7 +984,6 @@ function itemSelectionFrom(
     fullName: repo.full_name,
     number: item.number,
     title: item.title,
-    body: item.body ?? "",
   };
 }
 
@@ -1206,7 +1200,6 @@ async function createTemporaryPullRequest(
     fullName: repo.full_name,
     number: pullRequest.number,
     title: pullRequest.title,
-    body: pullRequest.body ?? "",
     branchName,
   };
 }
@@ -1367,7 +1360,7 @@ async function cachedIssueCandidate(page: Page, repo: Repo): Promise<CachedInbox
       },
       repoName: name,
       repoFullName: repo.full_name,
-      body: issue.body ?? "",
+      body: IssueSchema.parse(issue).body,
       compositeId: `issue-${repo.full_name}-${issue.number}`,
       comments: issue.comments,
       labels: issue.labels.map((label) => ({ name: label.name, color: label.color })),
@@ -1400,7 +1393,7 @@ async function cachedPRCandidate(page: Page, repo: Repo): Promise<CachedInboxIte
       },
       repoName: name,
       repoFullName: repo.full_name,
-      body: pr.body ?? "",
+      body: pr.body,
       comments: typeof pr.comments === "number" ? pr.comments : undefined,
       labels: pr.labels.map((label) => ({ name: label.name, color: label.color })),
       type: "pr",
@@ -1776,7 +1769,7 @@ test("rapid repo project assignments settle to server-canonical project state", 
     await expect
       .poll(async () => {
         const tags = (await (await request.get("/api/github/projects")).json()) as ProjectTag[];
-        return tags.find((tag) => tag.id === projectTopic)?.repos.length ?? 0;
+        return tags.find((tag) => tag.id === projectTopic)?.repos.length;
       })
       .toBe(3);
   } finally {
@@ -2033,7 +2026,9 @@ test("repo control plane answers live active-work, PR claim, local resume, and Q
   await assertLiveControlClaims(controlPlane, expected);
   const local = controlPlane.getByText("Local Resume", { exact: true }).locator("..");
   await expect(local.getByText(root, { exact: true })).toBeVisible();
-  await expect(local.getByText(branch || "no branch", { exact: true })).toBeVisible();
+  await expect(
+    local.getByText(branch.length === 0 ? "no branch" : branch, { exact: true }),
+  ).toBeVisible();
 });
 
 interface LiveClaimRepositoryPage {

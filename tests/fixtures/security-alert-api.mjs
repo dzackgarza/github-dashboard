@@ -56,7 +56,10 @@ globalThis.fetch = async (input, init) => {
   const path = parts.join("/");
   if (path === "pulls/1") {
     if (refreshFailures.has(repo + "/1")) return Response.json({ message: "Unavailable" }, { status: 503 });
-    return Response.json(fixtureItem(repo, 1, "Security telemetry", "pull"));
+    const item = fixtureItem(repo, 1, "Security telemetry", "pull");
+    if (repo === "checks-neutral") item.review_comments = 5;
+    if (repo === "missing-review-comment-count") delete item.review_comments;
+    return Response.json(item);
   }
   if (path === "pulls" || path === "issues") {
     if (repo === "single-only") throw new Error("Single-item requests must not fetch lists");
@@ -77,8 +80,10 @@ globalThis.fetch = async (input, init) => {
       }
       return Response.json([fixtureItem(repo, path === "pulls" ? 1 : 2, "Conditional item", path)], { headers: { etag } });
     }
-    return Response.json([fixtureItem(repo, path === "pulls" ? 1 : 2,
-      path === "pulls" ? "Security telemetry" : "Fixture issue", path === "pulls" ? "pull" : "issues")]);
+    const item = fixtureItem(repo, path === "pulls" ? 1 : 2,
+      path === "pulls" ? "Security telemetry" : "Fixture issue", path === "pulls" ? "pull" : "issues");
+    if (repo === "disabled" && path === "pulls") delete item.comments;
+    return Response.json([item]);
   }
   if (path === "issues/2") {
     if (refreshFailures.has(repo + "/2")) return Response.json({ message: "Unavailable" }, { status: 503 });

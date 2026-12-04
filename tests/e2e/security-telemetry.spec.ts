@@ -236,3 +236,11 @@ test("browser displays aggregate check suite state and individual conclusions", 
   await expect(page.getByText("Unattributed check suite", { exact: true })).toBeVisible();
   await expect(page.getByText("neutral", { exact: true })).toBeVisible();
 });
+
+test("inbox distinguishes unavailable PR comment count from zero", async ({ page }) => {
+  await page.goto(baseUrl, { waitUntil: "domcontentloaded" });
+  const unknown = page.getByTestId("inbox-item-pr-fixture-disabled-1");
+  const known = page.getByTestId("inbox-item-pr-fixture-zero-1");
+  await expect(unknown).toContainText("Comment count unavailable");
+  await expect(known).toContainText("0 comments");
+});

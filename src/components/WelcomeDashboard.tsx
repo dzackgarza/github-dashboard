@@ -16,7 +16,7 @@ import { useWorkspace } from "../context/WorkspaceContext";
 import { IssueSchema, PullRequestSchema, readPayload } from "../lib/githubPayload";
 import type { Label, Repo } from "../types";
 import { invariant } from "../utils/invariant";
-import { LabelFilterSelect } from "./WorkspacePrimitives";
+import { formatCommentCount, LabelFilterSelect } from "./WorkspacePrimitives";
 
 const InboxItemSchema = IssueSchema.pick({
   number: true,
@@ -469,10 +469,6 @@ export default function WelcomeDashboard() {
                 ) : (
                   processedInboxItems.map((item) => {
                     const isPR = item.type === "pr";
-                    const commentCount =
-                      typeof item.comments === "number"
-                        ? item.comments
-                        : (item.comments?.length ?? 0);
 
                     return (
                       <div
@@ -523,7 +519,7 @@ export default function WelcomeDashboard() {
                               <span>•</span>
                               <span>Updated {formatDistanceToNow(item.updated_at)}</span>
                               <span>•</span>
-                              <span>{commentCount} comments</span>
+                              <span>{formatCommentCount(item.comments)}</span>
 
                               {item.labels.length > 0 && (
                                 <>
@@ -535,8 +531,8 @@ export default function WelcomeDashboard() {
                                         data-testid="inbox-item-label"
                                         className="text-[9px] px-1 py-0.2 rounded font-mono"
                                         style={{
-                                          backgroundColor: `${lbl.color}22`,
-                                          color: `#${lbl.color}` || "gray",
+                                          backgroundColor: `#${lbl.color}22`,
+                                          color: `#${lbl.color}`,
                                         }}
                                       >
                                         {lbl.name}

@@ -1,7 +1,13 @@
 import { ArrowRight, ExternalLink, FolderGit2, Layers, Plus, Tags, Trash2, X } from "lucide-react";
 import React, { useMemo, useState } from "react";
-import type { Label, ProjectTag, Repo } from "../types";
+import type { Issue, Label, ProjectTag, Repo } from "../types";
 import { normalizeProjectTopicName } from "../utils/projectTopics";
+
+export function formatCommentCount(comments: Issue["comments"]): string {
+  if (typeof comments === "number") return `${comments} comments`;
+  if (Array.isArray(comments)) return `${comments.length} comments`;
+  return "Comment count unavailable";
+}
 
 export interface BreadcrumbItem {
   label: string;
@@ -143,14 +149,14 @@ export function RepoCard({
         </div>
 
         <p className="text-[11px] text-gray-400 leading-relaxed break-words select-text">
-          {repo.description || "No repository description."}
+          {repo.description.length === 0 ? "No repository description." : repo.description}
         </p>
       </div>
 
       <div className="space-y-3 pt-3 border-t border-[#3e3e3e]/60">
         <div className="grid grid-cols-2 gap-2 text-[10px] font-mono text-gray-500">
           <span>
-            Issues: <strong className="text-gray-300">{repo.open_issues_count ?? 0}</strong>
+            Issues: <strong className="text-gray-300">{repo.open_issues_count}</strong>
           </span>
           <span className="col-span-2">
             Last Updated:{" "}
