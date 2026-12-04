@@ -39,7 +39,7 @@ import type {
 import { invariant } from "../utils/invariant";
 import { toMarkdownExcerpt } from "../utils/markdownExcerpt";
 import {
-  formatCommentCount,
+  CommentCount,
   LabelFilterSelect,
   ProjectAssignmentDialog,
   ProjectCard,
@@ -1368,7 +1368,7 @@ function renderIssueSection<T extends Issue | PullRequest>({
                 </div>
               </div>
               <span className="shrink-0 text-[10px] text-gray-500 font-mono">
-                {formatCommentCount(row.comments)}
+                <CommentCount comments={row.comments} />
               </span>
             </button>
           ))}

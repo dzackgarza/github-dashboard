@@ -3,10 +3,14 @@ import React, { useMemo, useState } from "react";
 import type { Issue, Label, ProjectTag, Repo } from "../types";
 import { normalizeProjectTopicName } from "../utils/projectTopics";
 
-export function formatCommentCount(comments: Issue["comments"]): string {
-  if (typeof comments === "number") return `${comments} comments`;
-  if (Array.isArray(comments)) return `${comments.length} comments`;
-  return "Comment count unavailable";
+export function CommentCount({ comments }: { comments: Issue["comments"] }) {
+  if (typeof comments === "number") {
+    return <>{comments} comments</>;
+  }
+  if (Array.isArray(comments)) {
+    return <>{comments.length} comments</>;
+  }
+  return <>Comment count unavailable</>;
 }
 
 export interface BreadcrumbItem {

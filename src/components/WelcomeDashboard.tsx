@@ -16,7 +16,7 @@ import { useWorkspace } from "../context/WorkspaceContext";
 import { IssueSchema, PullRequestSchema, readPayload } from "../lib/githubPayload";
 import type { Label, Repo } from "../types";
 import { invariant } from "../utils/invariant";
-import { formatCommentCount, LabelFilterSelect } from "./WorkspacePrimitives";
+import { CommentCount, LabelFilterSelect } from "./WorkspacePrimitives";
 
 const InboxItemSchema = IssueSchema.pick({
   number: true,
@@ -519,7 +519,9 @@ export default function WelcomeDashboard() {
                               <span>•</span>
                               <span>Updated {formatDistanceToNow(item.updated_at)}</span>
                               <span>•</span>
-                              <span>{formatCommentCount(item.comments)}</span>
+                              <span>
+                                <CommentCount comments={item.comments} />
+                              </span>
 
                               {item.labels.length > 0 && (
                                 <>
