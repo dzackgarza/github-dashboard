@@ -151,6 +151,34 @@ describe("PR detail security telemetry", () => {
   });
 });
 
+describe("PR check suite telemetry", () => {
+  it.each([
+    ["checks-failed", "failure"],
+    ["checks-pending", "pending"],
+    ["checks-neutral", "success"],
+    ["checks-empty", "pending"],
+    ["checks-multipage", "failure"],
+  ])("reports the aggregate of all check suites for %s", async (repo, state) => {
+    const response = await details(repo);
+    expect(response.status).toBe(200);
+    const body = await response.json();
+    expect(body.ci_status.state).toBe(state);
+  });
+
+  it("fails closed when the check suite count cannot be reconciled", async () => {
+    const response = await details("checks-incomplete");
+    expect(response.status).toBe(502);
+    expect((await response.json()).ci_status).toBeUndefined();
+  });
+
+  it("preserves the absence of a check suite app rather than inventing a name", async () => {
+    const response = await details("checks-neutral");
+    expect(response.status).toBe(200);
+    const body = await response.json();
+    expect(body.ci_status.runs[1].name).toBeNull();
+  });
+});
+
 describe("workspace index and GitHub GraphQL boundary", () => {
   it("includes an empty repository without inventing a commit time, sorted after nonempty repositories", async () => {
     const response = await fetch(baseUrl + "/api/github/repos");

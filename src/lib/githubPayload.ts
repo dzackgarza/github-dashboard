@@ -63,7 +63,7 @@ const CIStatusSchema = z.object({
   state: z.enum(["success", "failure", "pending"]),
   runs: z.array(
     z.object({
-      name: z.string(),
+      name: z.string().nullable(),
       status: z.string(),
       elapsed: z.string(),
       conclusion: optionalText,

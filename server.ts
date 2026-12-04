@@ -4,6 +4,7 @@ import type { Request, Response, NextFunction, RequestHandler } from "express";
 import dotenv from "dotenv";
 import { createServer as createViteServer } from "vite";
 import pMap from "p-map";
+import * as z from "zod";
 import { assertValidProjectTopicName, deriveProjectTagsFromRepos } from "./src/utils/projectTopics";
 import { classifyResumePacket, countUnresolvedReviewThreads, extractClosingIssueReferences } from "./src/lib/activeWork";
 import {
@@ -163,19 +164,17 @@ interface CommentFromApi {
   created_at: string;
 }
 
-interface CheckSuiteApp {
-  name?: string;
-}
-
-interface CheckSuite {
-  app?: CheckSuiteApp | null;
-  status: string;
-  conclusion?: string | null;
-}
-
-interface CheckSuitesResponse {
-  check_suites: CheckSuite[];
-}
+const CheckSuiteSchema = z.object({
+  id: z.number().int().positive(),
+  app: z.object({ name: z.string().min(1) }).nullable(),
+  status: z.enum(["queued", "in_progress", "requested", "waiting", "pending", "completed"]),
+  conclusion: z.enum(["action_required", "cancelled", "timed_out", "failure", "neutral", "skipped", "stale", "startup_failure", "success"]).nullable(),
+}).refine((suite) => (suite.status === "completed") === (suite.conclusion !== null));
+type CheckSuite = z.infer<typeof CheckSuiteSchema>;
+const CheckSuitePageSchema = z.object({
+  total_count: z.number().int().nonnegative(),
+  check_suites: z.array(CheckSuiteSchema),
+});
 
 interface DiffFileFromApi {
   filename: string;
@@ -1227,37 +1226,65 @@ function openCount(state: SecurityClassState): number {
 
 interface PrCiStatus {
   state: "success" | "failure" | "pending";
-  runs: { name: string; status: string; elapsed: string; conclusion: string | null | undefined }[];
+  runs: { name: string | null; status: string; elapsed: string; conclusion: string | null | undefined }[];
   security_alerts: SecurityAlertsSummary;
+}
+
+const passingCheckConclusions = new Set(["success", "neutral", "skipped"]);
+
+function checkSuiteState(suite: CheckSuite): PrCiStatus["state"] {
+  if (suite.conclusion === null) return "pending";
+  return passingCheckConclusions.has(suite.conclusion) ? "success" : "failure";
 }
 
 function summarizeCheckSuites(checkSuites: CheckSuite[]): Pick<PrCiStatus, "state" | "runs"> {
   const runs = checkSuites.map((suite) => ({
-    name: suite.app?.name ?? "Workflow run Check",
+    name: suite.app === null ? null : suite.app.name,
     status: suite.status,
     elapsed: "Active sync",
     conclusion: suite.conclusion
   }));
-  const conclusion = checkSuites[0]?.conclusion;
-  const state: "success" | "failure" | "pending" =
-    conclusion === "success" ? "success" : conclusion === "failure" ? "failure" : "pending";
-  return { state, runs };
+  const states = checkSuites.map(checkSuiteState);
+  if (states.includes("failure")) return { state: "failure", runs };
+  if (states.length === 0 || states.includes("pending")) return { state: "pending", runs };
+  return { state: "success", runs };
+}
+
+async function loadCheckSuitePage(fullName: string, headSha: string, page: number) {
+  const response = await githubFetch<unknown>(`/repos/${fullName}/commits/${headSha}/check-suites?per_page=100&page=${page}`);
+  if (!fetchSucceeded(response)) return undefined;
+  const parsed = CheckSuitePageSchema.safeParse(response.data);
+  return parsed.success ? parsed.data : undefined;
+}
+
+async function loadCheckSuites(fullName: string, headSha: string): Promise<CheckSuite[] | undefined> {
+  const first = await loadCheckSuitePage(fullName, headSha, 1);
+  if (first === undefined) return undefined;
+  const suites = [...first.check_suites];
+  for (let page = 2; page <= Math.ceil(first.total_count / 100); page += 1) {
+    const next = await loadCheckSuitePage(fullName, headSha, page);
+    if (next === undefined || next.total_count !== first.total_count) return undefined;
+    suites.push(...next.check_suites);
+  }
+  const ids = new Set(suites.map((suite) => suite.id));
+  if (suites.length !== first.total_count || ids.size !== suites.length) return undefined;
+  return suites;
 }
 
 async function loadPrCiStatus(fullName: string, repoId: number, headSha: string): Promise<PrCiStatus | undefined> {
-  const [dependabot, codeScanning, secretScanning, checksRes] = await Promise.all([
+  const [dependabot, codeScanning, secretScanning, checkSuites] = await Promise.all([
     loadSecurityAlerts(fullName, repoId, "dependabot", "Dependabot alerts are disabled for this repository."),
     loadSecurityAlerts(fullName, repoId, "code-scanning", "Code scanning is not enabled for this repository."),
     loadSecurityAlerts(fullName, repoId, "secret-scanning", "Secret scanning is disabled on this repository."),
-    githubFetch<CheckSuitesResponse>(`/repos/${fullName}/commits/${headSha}/check-suites`)
+    loadCheckSuites(fullName, headSha)
   ]);
 
-  if (!fetchSucceeded(checksRes) || dependabot === undefined || codeScanning === undefined || secretScanning === undefined) {
+  if (checkSuites === undefined || dependabot === undefined || codeScanning === undefined || secretScanning === undefined) {
     return undefined;
   }
 
   return {
-    ...summarizeCheckSuites(checksRes.data.check_suites),
+    ...summarizeCheckSuites(checkSuites),
     security_alerts: {
       dependabot,
       codeScanning,

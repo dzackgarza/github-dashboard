@@ -202,7 +202,7 @@ export default function PRDetailView({ owner, repoName, pr, onRefreshItem }: PRD
 
   const fileDiffs = prDetail?.diff || [];
   const ciStatus = prDetail?.ci_status;
-  const ciState = ciStatus?.state ?? "pending";
+  const ciState = ciStatus?.state;
   const closingIssues = prDetail?.closing_issues || [];
   const qcHealth = prDetail?.qc_health || null;
 
@@ -299,7 +299,14 @@ export default function PRDetailView({ owner, repoName, pr, onRefreshItem }: PRD
             ) : (
               <Clock size={11} className="animate-spin text-amber-400" />
             )}
-            <span>CI Status: {ciState.toUpperCase()}</span>
+            <span>
+              CI Status:{" "}
+              {ciState === undefined
+                ? loading
+                  ? "LOADING"
+                  : "UNAVAILABLE"
+                : ciState.toUpperCase()}
+            </span>
           </div>
           {repoProjects.map((project) => (
             <button
@@ -671,7 +678,7 @@ export default function PRDetailView({ owner, repoName, pr, onRefreshItem }: PRD
                     ) : (
                       ciStatus.runs.map((run, index) => {
                         const isExpanded = expandedCIRunIndex === index;
-                        const isSuccess = run.conclusion === "success" || run.status === "success";
+                        const isSuccess = run.conclusion === "success";
 
                         return (
                           <div
@@ -689,10 +696,13 @@ export default function PRDetailView({ owner, repoName, pr, onRefreshItem }: PRD
                                     className="text-emerald-500 shrink-0 font-bold"
                                   />
                                 ) : (
-                                  <XCircle size={12} className="text-red-400 shrink-0" />
+                                  <Activity size={12} className="text-gray-400 shrink-0" />
                                 )}
                                 <span className="break-words text-gray-300 font-medium font-mono text-[11px]">
-                                  {run.name}
+                                  {run.name === null ? "Unattributed check suite" : run.name}
+                                </span>
+                                <span className="text-[9.5px] font-mono text-gray-400">
+                                  {run.conclusion === undefined ? run.status : run.conclusion}
                                 </span>
                               </div>
                               <span className="text-[9.5px] font-mono text-gray-500 shrink-0">

@@ -19,7 +19,7 @@ globalThis.fetch = async (input, init) => {
   }
   if (url.pathname === "/user") return Response.json(fixtureUser);
   if (url.pathname === "/user/repos") {
-    const names = browserFixture ? ["empty", "disabled", "forbidden", "zero", "malformed-alert", "duplicate-alert", "overlapping-pages", "thread-locations", "archived"] : ["empty", "recent", "archived"];
+    const names = browserFixture ? ["empty", "disabled", "forbidden", "zero", "malformed-alert", "duplicate-alert", "overlapping-pages", "thread-locations", "checks-failed", "checks-pending", "checks-neutral", "archived"] : ["empty", "recent", "archived"];
     return Response.json(names.map((name, id) => ({
       id: id + 1, name, full_name: "fixture/" + name,
       archived: name === "archived", topics: [], updated_at: "2026-03-01T00:00:00Z",
@@ -93,7 +93,20 @@ globalThis.fetch = async (input, init) => {
   }
   if (path === "pulls/1/files") return Response.json([]);
   if (path === "commits/0123456789abcdef/check-suites") {
-    return Response.json({ check_suites: [{ status: "completed", conclusion: "success", app: { name: "CI" } }] });
+    const success = { id: 1, status: "completed", conclusion: "success", app: { name: "CI" } };
+    const failed = { id: 2, status: "completed", conclusion: "timed_out", app: { name: "Build" } };
+    if (repo === "checks-failed") return Response.json({ total_count: 2, check_suites: [success, failed] });
+    if (repo === "checks-pending") return Response.json({ total_count: 2, check_suites: [success, { id: 2, status: "in_progress", conclusion: null, app: { name: "Build" } }] });
+    if (repo === "checks-neutral") return Response.json({ total_count: 2, check_suites: [success, { id: 2, status: "completed", conclusion: "neutral", app: null }] });
+    if (repo === "checks-empty") return Response.json({ total_count: 0, check_suites: [] });
+    if (repo === "checks-multipage" || repo === "checks-incomplete") {
+      if (url.searchParams.get("per_page") !== "100") throw new Error("Check suites must request a known page size");
+      if (url.searchParams.get("page") === "2") {
+        return Response.json({ total_count: 101, check_suites: repo === "checks-incomplete" ? [] : [{ ...failed, id: 101 }] });
+      }
+      return Response.json({ total_count: 101, check_suites: Array.from({ length: 100 }, (_, i) => ({ ...success, id: i + 1 })) });
+    }
+    return Response.json({ total_count: 1, check_suites: [success] });
   }
   if (path === "code-scanning/alerts") {
     if (repo === "no-analysis") return Response.json({ message: "no analysis found" }, { status: 404 });
@@ -159,6 +172,12 @@ globalThis.fetch = async (input, init) => {
     case "no-analysis":
     case "code-disabled":
     case "thread-locations":
+    case "checks-failed":
+    case "checks-pending":
+    case "checks-neutral":
+    case "checks-multipage":
+    case "checks-incomplete":
+    case "checks-empty":
     case "zero":
       return Response.json([]);
     default:

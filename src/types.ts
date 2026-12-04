@@ -60,7 +60,7 @@ export interface DiffFile {
 }
 
 export interface CIRun {
-  name: string;
+  name: string | null;
   status: string;
   elapsed: string;
   conclusion?: string;

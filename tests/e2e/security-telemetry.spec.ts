@@ -221,3 +221,18 @@ test("lists without upstream ETags remain unconditional on subsequent requests",
     }
   }
 });
+
+test("browser displays aggregate check suite state and individual conclusions", async ({
+  page,
+}) => {
+  await openItem(page, "checks-failed", "prs");
+  await expect(page.getByText("CI Status: FAILURE", { exact: true })).toBeVisible();
+  await expect(page.getByText("timed_out", { exact: true })).toBeVisible();
+  await openItem(page, "checks-pending", "prs");
+  await expect(page.getByText("CI Status: PENDING", { exact: true })).toBeVisible();
+  await expect(page.getByText("in_progress", { exact: true })).toBeVisible();
+  await openItem(page, "checks-neutral", "prs");
+  await expect(page.getByText("CI Status: SUCCESS", { exact: true })).toBeVisible();
+  await expect(page.getByText("Unattributed check suite", { exact: true })).toBeVisible();
+  await expect(page.getByText("neutral", { exact: true })).toBeVisible();
+});
