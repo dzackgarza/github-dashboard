@@ -834,12 +834,7 @@ async function provePrTelemetry(
   request: APIRequestContext,
   selection: OpenPRSelection,
 ): Promise<LivePrTruth> {
-  const truth = await readLivePrTelemetry(
-    request,
-    githubApiHeaders(),
-    selection.fullName,
-    selection.number,
-  );
+  const truth = await readLivePrTelemetry(githubApiHeaders(), selection.fullName, selection.number);
   const response = await request.get(
     `/api/github/repos/${selection.fullName}/prs/${selection.number}/details`,
   );
@@ -1656,7 +1651,7 @@ async function assertLiveTelemetryPresentation(
     sidebar.getByText(`CI Check suites (${truth.runs.length})`, { exact: true }),
   ).toBeVisible();
   await assertLiveSecurityPresentation(sidebar, truth.alerts);
-  for (const run of truth.runs) {
+  for (const [index, run] of truth.runs.entries()) {
     const suiteName = run.name === null ? "Unattributed check suite" : run.name;
     const suiteOutcome = run.conclusion === null ? run.status : run.conclusion;
     if (run.conclusion !== null && !["success", "neutral", "skipped"].includes(run.conclusion)) {
@@ -1666,6 +1661,14 @@ async function assertLiveTelemetryPresentation(
         .filter({ hasText: suiteName })
         .first();
       await expect(suiteRow.getByRole("img", { name: "Failed check suite" })).toBeVisible();
+      await suiteRow.scrollIntoViewIfNeeded();
+      await suiteRow.screenshot({
+        path: test
+          .info()
+          .outputPath(
+            `${selection.fullName.replace("/", "-")}-${selection.number}-${index}-failed-suite.png`,
+          ),
+      });
     }
     await expect(
       sidebar

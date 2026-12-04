@@ -1,5 +1,7 @@
 import assert from "node:assert/strict";
-import type { APIRequestContext, APIResponse } from "@playwright/test";
+import { Octokit } from "@octokit/core";
+import { paginateRest } from "@octokit/plugin-paginate-rest";
+import { RequestError } from "@octokit/request-error";
 import type { SecurityAlerts, SecurityClassState } from "../../src/types";
 
 const scannerPaths = {
@@ -36,124 +38,151 @@ export type LivePrTruth =
     }
   | Unavailable;
 
+const PaginatedGitHub = Octokit.plugin(paginateRest);
+
 class GitHubTruth {
+  private readonly client: InstanceType<typeof PaginatedGitHub>;
+  private readonly visited = new Set<string>();
+  private readonly owner: string;
+  private readonly repo: string;
+
   constructor(
-    private readonly request: APIRequestContext,
-    private readonly headers: Record<string, string>,
-  ) {}
-
-  get(path: string) {
-    const url = new URL(path, "https://api.github.com");
-    assert.equal(url.origin, "https://api.github.com");
-    return this.request.get(url.href, { headers: this.headers });
-  }
-
-  async pages(first: APIResponse): Promise<APIResponse[]> {
-    const pages = [first];
-    let current = first;
-    const visited = new Set([first.url()]);
-    while (current.ok()) {
-      const next = current.headers().link?.match(/<([^>]+)>;\s*rel="next"/)?.[1];
-      if (next === undefined) {
-        break;
+    headers: Record<string, string>,
+    private readonly fullName: string,
+  ) {
+    const [owner, repo] = fullName.split("/");
+    assert(owner && repo);
+    this.client = new PaginatedGitHub({
+      auth: headers.Authorization,
+      userAgent: headers["User-Agent"],
+    });
+    this.owner = owner;
+    this.repo = repo;
+    this.client.hook.before("request", (options) => {
+      const url = new URL(this.client.request.endpoint(options).url);
+      assert.equal(url.origin, "https://api.github.com");
+      assert(!this.visited.has(url.href), `GitHub repeated pagination URL ${url.href}`);
+      this.visited.add(url.href);
+    });
+    this.client.hook.error("request", (error) => {
+      if (error instanceof RequestError) {
+        throw new Error("Independent GitHub HTTP request failed", { cause: error });
       }
-      assert(!visited.has(next), `GitHub repeated pagination URL ${next}`);
-      visited.add(next);
-      current = await this.get(next);
-      pages.push(current);
-    }
-    return pages;
+      throw error;
+    });
   }
 
-  async explicitlyDisabled(response: APIResponse, scanner: Scanner): Promise<boolean> {
-    if (![403, 404].includes(response.status())) {
+  async pull(number: number) {
+    const response = await this.client.request("GET /repos/{owner}/{repo}/pulls/{pull_number}", {
+      owner: this.owner,
+      repo: this.repo,
+      pull_number: number,
+    });
+    return response.data;
+  }
+
+  private explicitlyDisabled(error: RequestError, scanner: Scanner): boolean {
+    const response = error.response;
+    if (response === undefined || ![403, 404].includes(response.status)) {
       return false;
     }
-    if (response.headers()["x-ratelimit-remaining"] === "0") {
+    if (response.headers["x-ratelimit-remaining"] === "0") {
       return false;
     }
-    if (response.headers()["retry-after"] !== undefined) {
+    if (response.headers["retry-after"] !== undefined) {
       return false;
     }
-    const body = (await response.json()) as { message?: string };
-    return body.message !== undefined && disabledEvidence[scanner].includes(body.message);
+    const body = response.data;
+    return (
+      typeof body === "object" &&
+      body !== null &&
+      "message" in body &&
+      typeof body.message === "string" &&
+      disabledEvidence[scanner].includes(body.message)
+    );
   }
 
-  async scanner(repo: string, scanner: Scanner): Promise<ScannerTruth> {
-    const path = `/repos/${repo}/${scannerPaths[scanner]}/alerts?state=open&per_page=100`;
-    const first = await this.get(path);
-    if (await this.explicitlyDisabled(first, scanner)) {
-      return { kind: "available", state: { configured: false } };
-    }
-    const ids = new Set<number>();
-    for (const response of await this.pages(first)) {
-      if (!response.ok()) {
-        return { kind: "unavailable", endpoint: path, status: response.status() };
+  async scanner(scanner: Scanner): Promise<ScannerTruth> {
+    const path = `/repos/${this.fullName}/${scannerPaths[scanner]}/alerts?state=open&per_page=100`;
+    const route = `GET /repos/{owner}/{repo}/${scannerPaths[scanner]}/alerts` as const;
+    const ids: number[] = [];
+    let sawPage = false;
+    try {
+      for await (const response of this.client.paginate.iterator(route, {
+        owner: this.owner,
+        repo: this.repo,
+        state: "open",
+        per_page: 100,
+      })) {
+        sawPage = true;
+        for (const row of response.data) {
+          assert(
+            typeof row.number === "number" && Number.isSafeInteger(row.number) && row.number > 0,
+            `Invalid alert number at ${path}`,
+          );
+          ids.push(row.number);
+        }
       }
-      const rows = (await response.json()) as { number: number }[];
-      assert(Array.isArray(rows), `GitHub returned a non-array for ${path}`);
-      for (const row of rows) {
-        assert(
-          Number.isSafeInteger(row.number) && row.number > 0 && !ids.has(row.number),
-          `Unreconciled alert number at ${path}`,
-        );
-        ids.add(row.number);
+    } catch (error) {
+      if (!(error instanceof Error && error.cause instanceof RequestError)) {
+        throw error;
       }
+      if (!sawPage && this.explicitlyDisabled(error.cause, scanner)) {
+        return { kind: "available", state: { configured: false } };
+      }
+      return { kind: "unavailable", endpoint: path, status: error.cause.status };
     }
-    return { kind: "available", state: { configured: true, open: ids.size } };
+    assert.equal(new Set(ids).size, ids.length, `GitHub repeated alert numbers at ${path}`);
+    return { kind: "available", state: { configured: true, open: ids.length } };
   }
 
-  async suites(repo: string, sha: string): Promise<SuiteTruth[] | Unavailable> {
-    const path = `/repos/${repo}/commits/${sha}/check-suites?per_page=100`;
-    const responses = await this.pages(await this.get(path));
+  async suites(sha: string): Promise<SuiteTruth[] | Unavailable> {
+    const path = `/repos/${this.fullName}/commits/${sha}/check-suites?per_page=100`;
     const runs: SuiteTruth[] = [];
-    const ids = new Set<number>();
-    for (const response of responses) {
-      if (!response.ok()) {
-        return { kind: "unavailable", endpoint: path, status: response.status() };
+    const ids: number[] = [];
+    const totals = new Set<number>();
+    try {
+      for await (const response of this.client.paginate.iterator(
+        "GET /repos/{owner}/{repo}/commits/{ref}/check-suites",
+        { owner: this.owner, repo: this.repo, ref: sha, per_page: 100 },
+      )) {
+        totals.add(response.data.total_count);
+        for (const suite of response.data) {
+          assert(typeof suite.id === "number" && Number.isSafeInteger(suite.id) && suite.id > 0);
+          assert(typeof suite.status === "string");
+          ids.push(suite.id);
+          runs.push({
+            name: suite.app === null ? null : suite.app.name,
+            status: suite.status,
+            conclusion: suite.conclusion,
+            elapsed: "Active sync",
+          });
+        }
       }
-      const body = (await response.json()) as {
-        total_count: number;
-        check_suites: {
-          id: number;
-          app: { name: string } | null;
-          status: string;
-          conclusion: string | null;
-        }[];
-      };
-      for (const suite of body.check_suites) {
-        assert(!ids.has(suite.id), `GitHub repeated check suite ${suite.id}`);
-        ids.add(suite.id);
-        runs.push({
-          name: suite.app === null ? null : suite.app.name,
-          status: suite.status,
-          conclusion: suite.conclusion,
-          elapsed: "Active sync",
-        });
+    } catch (error) {
+      if (!(error instanceof Error && error.cause instanceof RequestError)) {
+        throw error;
       }
-      if (response === responses.at(-1)) {
-        assert.equal(ids.size, body.total_count);
-      }
+      return { kind: "unavailable", endpoint: path, status: error.cause.status };
     }
+    assert.deepEqual([...totals], [ids.length]);
+    assert.equal(new Set(ids).size, ids.length, `GitHub repeated check suite IDs at ${path}`);
     return runs;
   }
 }
 
 export async function readLivePrTelemetry(
-  request: APIRequestContext,
   headers: Record<string, string>,
   repo: string,
   number: number,
 ): Promise<LivePrTruth> {
-  const truth = new GitHubTruth(request, headers);
-  const response = await truth.get(`/repos/${repo}/pulls/${number}`);
-  assert(response.ok(), `GitHub PR truth failed for ${repo}#${number}: ${response.status()}`);
-  const pr = (await response.json()) as { head: { sha: string }; review_comments: number };
+  const truth = new GitHubTruth(headers, repo);
+  const pr = await truth.pull(number);
   const [dependabot, codeScanning, secretScanning, runs] = await Promise.all([
-    truth.scanner(repo, "dependabot"),
-    truth.scanner(repo, "codeScanning"),
-    truth.scanner(repo, "secretScanning"),
-    truth.suites(repo, pr.head.sha),
+    truth.scanner("dependabot"),
+    truth.scanner("codeScanning"),
+    truth.scanner("secretScanning"),
+    truth.suites(pr.head.sha),
   ]);
   if (dependabot.kind === "unavailable") {
     return dependabot;
