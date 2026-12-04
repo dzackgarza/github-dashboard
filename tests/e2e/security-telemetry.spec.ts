@@ -93,6 +93,15 @@ test("browser distinguishes disabled, zero and unreadable security telemetry", a
   await expect(page.getByText("No GitHub security alerts reported.")).toHaveCount(0);
 });
 
+for (const repo of ["malformed-alert", "duplicate-alert", "overlapping-pages"]) {
+  test("browser rejects unverifiable alert counts for " + repo, async ({ page }) => {
+    await openItem(page, repo, "prs");
+    await expect(page.getByText(/PR details endpoint failed with 502/)).toBeVisible();
+    await expect(page.getByText("No GitHub security alerts reported.")).toHaveCount(0);
+    await expect(page.getByText("Not enabled", { exact: true })).toHaveCount(0);
+  });
+}
+
 for (const kind of ["issues", "prs"] as const) {
   test(
     "browser surfaces " + kind + " refresh failure after successful comment",

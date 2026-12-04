@@ -19,7 +19,7 @@ globalThis.fetch = async (input, init) => {
   }
   if (url.pathname === "/user") return Response.json(fixtureUser);
   if (url.pathname === "/user/repos") {
-    const names = browserFixture ? ["empty", "disabled", "forbidden", "zero", "archived"] : ["empty", "recent", "archived"];
+    const names = browserFixture ? ["empty", "disabled", "forbidden", "zero", "malformed-alert", "duplicate-alert", "overlapping-pages", "archived"] : ["empty", "recent", "archived"];
     return Response.json(names.map((name, id) => ({
       id: id + 1, name, full_name: "fixture/" + name,
       archived: name === "archived", topics: [], updated_at: "2026-03-01T00:00:00Z",
@@ -113,6 +113,10 @@ globalThis.fetch = async (input, init) => {
       throw new TypeError("fetch failed");
     case "malformed-array":
       return Response.json({ message: "not an alert array" });
+    case "malformed-alert":
+      return Response.json([{ number: 1 }, { message: "not an alert" }]);
+    case "duplicate-alert":
+      return Response.json([{ number: 1 }, { number: 1 }]);
     case "unavailable":
       return Response.json({ message: "Service unavailable" }, { status: 503 });
     case "numeric-link":
@@ -121,10 +125,12 @@ globalThis.fetch = async (input, init) => {
     case "changed-filter":
     case "multipage":
     case "later-page-failure":
+    case "overlapping-pages":
     case "cycle":
     case "foreign-link": {
       if (url.searchParams.get("page") === "2") {
         if (repo === "later-page-failure") return Response.json({ message: "Forbidden" }, { status: 403 });
+        if (repo === "overlapping-pages") return Response.json([{ number: 100 }]);
         if (repo === "cycle") return Response.json([{ number: 101 }], { headers: { link: "<" + url.href + '>; rel="next"' } });
         return Response.json([{ number: 101 }]);
       }

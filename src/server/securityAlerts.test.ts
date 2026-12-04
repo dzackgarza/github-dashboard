@@ -127,6 +127,9 @@ describe("PR detail security telemetry", () => {
     "non-json",
     "network-error",
     "malformed-array",
+    "malformed-alert",
+    "duplicate-alert",
+    "overlapping-pages",
   ])("fails closed for %s", async (repo) => {
     const response = await details(repo);
     expect(response.status).toBe(502);
