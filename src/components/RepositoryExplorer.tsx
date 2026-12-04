@@ -857,6 +857,7 @@ export default function RepositoryExplorer({ panelParams }: RepositoryExplorerPr
                           {activeWork.resumePackets.map((packet) => (
                             <div
                               key={`${packet.pullRequest.number}-${packet.issue?.number ?? "no-issue"}`}
+                              data-testid="resume-packet"
                               className="bg-[#252526] border border-[#3e3e3e]/80 rounded p-4 space-y-3"
                             >
                               <div className="flex flex-col lg:flex-row lg:items-start justify-between gap-3">

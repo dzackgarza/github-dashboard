@@ -1,4 +1,6 @@
 import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
+import { realpathSync } from "node:fs";
 import {
   type APIRequestContext,
   type APIResponse,
@@ -1881,32 +1883,188 @@ test("explorer right-click popup renders the canonical repo card clamped to the 
   await expect(page.getByTestId("project-assignment-dialog")).toBeVisible();
 });
 
-test("repo control plane answers the MVP active-work, PR claim, local resume, and QC questions", async ({
-  page,
-}) => {
-  await page.goto("/", { waitUntil: "domcontentloaded" });
+interface LiveClaim {
+  number: number;
+  title: string;
+}
 
+interface LiveControlPR extends LiveClaim {
+  headRefName: string;
+  headRefOid: string;
+  closingIssuesReferences: { nodes: LiveClaim[] };
+}
+
+interface LiveControlRepository {
+  issues: { nodes: { number: number }[] };
+  pullRequests: { nodes: LiveControlPR[] };
+}
+
+async function liveGraphQL<T>(
+  request: APIRequestContext,
+  query: string,
+  variables: Record<string, string | null>,
+): Promise<T> {
+  const response = await request.post("https://api.github.com/graphql", {
+    headers: githubApiHeaders(),
+    data: { query, variables },
+  });
+  assertResponseOk(response, "Read GitHub control-plane truth");
+  const payload = (await response.json()) as { data?: T; errors?: { message: string }[] };
+  assert(!payload.errors?.length && payload.data, "GitHub GraphQL control-plane truth failed");
+  return payload.data;
+}
+
+async function liveControlRepository(request: APIRequestContext, fullName: string) {
+  const [owner, repo] = fullName.split("/");
+  const result = await liveGraphQL<{ repository: LiveControlRepository | null }>(
+    request,
+    `query ($owner: String!, $repo: String!) {
+      repository(owner: $owner, name: $repo) {
+        issues(states: OPEN, first: 50, orderBy: {field: UPDATED_AT, direction: DESC}) {
+          nodes { number }
+        }
+        pullRequests(states: OPEN, first: 50, orderBy: {field: UPDATED_AT, direction: DESC}) {
+          nodes { number title headRefName headRefOid closingIssuesReferences(first: 20) {
+            nodes { number title }
+          } }
+        }
+      }
+    }`,
+    { owner, repo },
+  );
+  assert(result.repository, `GitHub repository missing: ${fullName}`);
+  return result.repository;
+}
+
+async function openLiveControlPlane(page: Page, fullName: string) {
+  await page.goto("/", { waitUntil: "domcontentloaded" });
   await expect(page.getByText("Inbox")).toBeVisible({ timeout: 60_000 });
   await page.getByRole("button", { name: /^Repos \d+/ }).click();
-
-  await page.getByPlaceholder("Search repositories").fill("github-dashboard");
-  await page.getByTestId("repo-card-dzackgarza/github-dashboard").click();
-
+  await page.getByPlaceholder("Search repositories").fill(fullName.split("/")[1]);
+  await page.getByTestId(`repo-card-${fullName}`).click();
   await page.getByRole("button", { name: /Control Plane/ }).click();
   const controlPlane = page.getByTestId("repo-control-plane");
-
   await expect(controlPlane.getByText("GitHub Active Work")).toBeVisible({ timeout: 120_000 });
   await expect(controlPlane.getByText("Linked PRs")).toBeVisible();
   await expect(controlPlane.getByText("Local Resume")).toBeVisible();
   await expect(controlPlane.getByText("QC Health")).toBeVisible();
+  return controlPlane;
+}
 
-  await expect(controlPlane.getByText(/PR #13:/)).toHaveCount(5);
-  await expect(controlPlane.getByText(/#15/).first()).toBeVisible();
-  await expect(controlPlane.getByText("/tmp/github-dashboard-mvp-pr").first()).toBeVisible();
-  await expect(controlPlane.getByText("draft/mvp-dashboard-control-plane").first()).toBeVisible();
+async function assertLiveControlClaims(controlPlane: Locator, expected: LiveControlRepository) {
+  for (const [label, count] of [
+    ["GitHub Active Work", expected.issues.nodes.length],
+    ["Linked PRs", expected.pullRequests.nodes.length],
+  ] as const) {
+    await expect(
+      controlPlane.getByText(label, { exact: true }).locator("..").getByText(String(count), {
+        exact: true,
+      }),
+    ).toBeVisible();
+  }
+
+  for (const pr of expected.pullRequests.nodes) {
+    const packets = controlPlane.getByTestId("resume-packet").filter({
+      hasText: `PR #${pr.number}: ${pr.title}`,
+    });
+    await expect(packets.first()).toBeVisible();
+    await expect(packets.first().getByText(pr.headRefName, { exact: true })).toBeVisible();
+    await expect(
+      packets.first().getByText(pr.headRefOid.slice(0, 8), { exact: true }),
+    ).toBeVisible();
+
+    for (const issue of pr.closingIssuesReferences.nodes) {
+      const linkedPacket = packets.filter({ hasText: `#${issue.number} ${issue.title}` });
+      await expect(linkedPacket).toHaveCount(1);
+      await expect(linkedPacket).toBeVisible();
+    }
+  }
+  if (!expected.pullRequests.nodes.length) {
+    await expect(
+      controlPlane.getByText("No active PR-to-issue resume packets found."),
+    ).toBeVisible();
+  }
   await expect(
     controlPlane
-      .getByText(/current|stale|misconfigured|blocked_upstream|unverifiable|intentional_exception/)
-      .first(),
+      .getByText("QC Health", { exact: true })
+      .locator("..")
+      .getByText(
+        /^(current|stale|misconfigured|blocked_upstream|unverifiable|intentional_exception)$/,
+      ),
   ).toBeVisible();
+}
+
+test("repo control plane answers live active-work, PR claim, local resume, and QC questions", async ({
+  page,
+  request,
+}) => {
+  const fullName = "dzackgarza/github-dashboard";
+  const expected = await liveControlRepository(request, fullName);
+  const root = realpathSync(
+    execFileSync("git", ["rev-parse", "--show-toplevel"], {
+      encoding: "utf8",
+    }).trim(),
+  );
+  const branch = execFileSync("git", ["branch", "--show-current"], { encoding: "utf8" }).trim();
+  const controlPlane = await openLiveControlPlane(page, fullName);
+  await assertLiveControlClaims(controlPlane, expected);
+  const local = controlPlane.getByText("Local Resume", { exact: true }).locator("..");
+  await expect(local.getByText(root, { exact: true })).toBeVisible();
+  await expect(local.getByText(branch || "no branch", { exact: true })).toBeVisible();
+});
+
+interface LiveClaimRepositoryPage {
+  viewer: {
+    repositories: {
+      nodes: {
+        nameWithOwner: string;
+        isArchived: boolean;
+        pullRequests: { nodes: { closingIssuesReferences: { nodes: { number: number }[] } }[] };
+      }[];
+      pageInfo: { hasNextPage: boolean; endCursor: string | null };
+    };
+  };
+}
+
+async function findLiveLinkedRepository(request: APIRequestContext): Promise<string> {
+  let cursor: string | null = null;
+  do {
+    const result: LiveClaimRepositoryPage = await liveGraphQL<LiveClaimRepositoryPage>(
+      request,
+      `query ($cursor: String) {
+        viewer {
+          repositories(first: 50, after: $cursor, affiliations: [OWNER, COLLABORATOR, ORGANIZATION_MEMBER],
+            orderBy: {field: PUSHED_AT, direction: DESC}) {
+            nodes { nameWithOwner isArchived pullRequests(first: 10, states: OPEN) {
+              nodes { closingIssuesReferences(first: 1) { nodes { number } } }
+            } }
+            pageInfo { hasNextPage endCursor }
+          }
+        }
+      }`,
+      { cursor },
+    );
+    const repositories = result.viewer.repositories;
+    const linked = repositories.nodes.find(
+      (repo) =>
+        !repo.isArchived &&
+        repo.pullRequests.nodes.some((pr) => pr.closingIssuesReferences.nodes.length > 0),
+    );
+    if (linked) return linked.nameWithOwner;
+    cursor = repositories.pageInfo.hasNextPage ? repositories.pageInfo.endCursor : null;
+  } while (cursor !== null);
+  throw new Error(
+    "Live linked-PR proof requires an accessible open PR with a GitHub closing issue reference.",
+  );
+}
+
+test("repo control plane renders live GitHub issue-to-PR claims", async ({ page, request }) => {
+  const fullName = await findLiveLinkedRepository(request);
+  const expected = await liveControlRepository(request, fullName);
+  assert(
+    expected.pullRequests.nodes.some((pr) => pr.closingIssuesReferences.nodes.length > 0),
+    "The selected repository must still have a live linked PR.",
+  );
+  const controlPlane = await openLiveControlPlane(page, fullName);
+  await assertLiveControlClaims(controlPlane, expected);
 });
