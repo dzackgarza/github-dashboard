@@ -23,3 +23,8 @@ test-commit:
 [private]
 test-push:
     @ai-review-ci local-check --scope push
+
+[private]
+_ci-worker-node:
+    npm ci
+    bunx playwright install --with-deps
