@@ -37,7 +37,7 @@ function initRepo(name: string) {
 function initRemoteBackedClone(name: string) {
   const root = tempPath(name);
   const bare = join(root, `${name}.git`);
-  git(root, ["init", "--bare", bare]);
+  git(root, ["init", "--bare", "--initial-branch=main", bare]);
 
   const seed = join(root, "seed");
   git(root, ["clone", bare, seed]);
