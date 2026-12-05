@@ -1941,7 +1941,9 @@ async function ownedDashboardRepo(request: APIRequestContext): Promise<Repo> {
   return repo;
 }
 
-test("live missing repository branch lookup exposes a typed GraphQL rejection", async ({ request }) => {
+test("live missing repository branch lookup exposes a typed GraphQL rejection", async ({
+  request,
+}) => {
   const config = await request.get("/api/github/config");
   assertResponseOk(config, "Live GitHub config");
   const data = ConfigResponseSchema.parse(await config.json());
@@ -1956,7 +1958,9 @@ test("live missing repository branch lookup exposes a typed GraphQL rejection", 
     },
   });
   assertResponseOk(truth, "Independent live GraphQL response");
-  const upstream = z.object({ errors: z.array(z.object({ type: z.string() })) }).parse(await truth.json());
+  const upstream = z
+    .object({ errors: z.array(z.object({ type: z.string() })) })
+    .parse(await truth.json());
   expect(upstream.errors.map((error) => error.type)).toContain("NOT_FOUND");
   const response = await request.get(`/api/github/repos/${owner}/${name}/branches`);
   expect(response.status()).toBe(500);

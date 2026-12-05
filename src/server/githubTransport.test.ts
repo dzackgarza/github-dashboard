@@ -45,7 +45,10 @@ it("does not accept HTTP, partial GraphQL, or missing-data failures", async () =
     ),
   ).rejects.toMatchObject({ name: "GithubGraphqlError", reason: "graphql" });
   for (const data of [undefined, null, false, 0, "", [], "not an object"]) {
-    await expect(readGraphqlData(Response.json({ data }))).rejects.toMatchObject({ name: "GithubGraphqlError", reason: "invalid_payload" });
+    await expect(readGraphqlData(Response.json({ data }))).rejects.toMatchObject({
+      name: "GithubGraphqlError",
+      reason: "invalid_payload",
+    });
   }
   for (const response of [
     new Response("not JSON", { status: 200 }),

@@ -18,7 +18,7 @@ import {
   validReviewCommentCount,
   type SecurityPageResponse,
 } from "./src/server/githubTelemetry";
-import { readGithubResponse, readGraphqlData, readSecurityResponse } from "./src/server/githubTransport";
+import { GithubGraphqlError, readGithubResponse, readGraphqlData, readSecurityResponse } from "./src/server/githubTransport";
 import { assertValidProjectTopicName, deriveProjectTagsFromRepos } from "./src/utils/projectTopics";
 import { classifyResumePacket, countUnresolvedReviewThreads, extractClosingIssueReferences } from "./src/lib/activeWork";
 import {
@@ -1544,6 +1544,15 @@ app.get("/api/github/repos/:owner/:repo/active-work", asyncHandler(async (req, r
 app.use((err: unknown, _req: Request, res: Response, _next: NextFunction) => {
   const message = err instanceof Error ? err.message : String(err);
   addLog("Server", "ERROR", `Unhandled request failure: ${message}`);
+  if (err instanceof GithubGraphqlError) {
+    res.status(500).json({
+      error: message,
+      code: "github_graphql_error",
+      reason: err.reason,
+      upstream_status: err.upstreamStatus,
+    });
+    return;
+  }
   res.status(500).json({ error: message });
 
 });
