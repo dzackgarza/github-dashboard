@@ -11,6 +11,7 @@ import {
   test,
 } from "@playwright/test";
 import {
+  CommentSchema,
   ConfigResponseSchema,
   IssueSchema,
   PullRequestDetailSchema,
@@ -2286,6 +2287,33 @@ for (const kind of ["issues", "prs"] as const) {
     await failure.screenshot({
       path: testInfo.outputPath("comments-unavailable.png"),
     });
+  });
+
+  test(`live ${kind} detail rejects a malformed comment response at the browser boundary`, async ({
+    page,
+    request,
+  }, testInfo) => {
+    const target = await ownedCommentTarget(request, kind);
+    let observedLiveResponse = false;
+    await page.route(
+      `**/api/github/repos/${target.fullName}/issues/${target.number}/comments`,
+      async (route) => {
+        const actual = await route.fetch();
+        expect(actual.status(), "Real comments endpoint must succeed before fault injection").toBe(
+          200,
+        );
+        const comments = CommentSchema.array().parse(await actual.json());
+        observedLiveResponse = true;
+        await route.fulfill({ response: actual, json: [...comments, { id: null }] });
+      },
+    );
+    await openLiveCommentTarget(page, target, kind);
+    const failure = page.getByRole("alert", { name: "Comments unavailable" });
+    await expect(failure).toBeVisible();
+    await expect(failure).toContainText(/Invalid response payload:/);
+    await expect(page.getByRole("status", { name: "Comment count unavailable" })).toBeVisible();
+    expect(observedLiveResponse).toBe(true);
+    await failure.screenshot({ path: testInfo.outputPath("comments-invalid-payload.png") });
   });
 }
 
