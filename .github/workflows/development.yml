@@ -12,4 +12,5 @@ jobs:
       tier: test-ci
       enforcement: correctness
       profile: 'bun-playwright'
+      setup_recipe: '_ci-setup'
       infra_ref: 'main'

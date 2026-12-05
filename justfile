@@ -33,6 +33,10 @@ test-ci:
 app-boot:
     @just -f ~/ai-review-ci/justfiles/bun.just -d . app-boot
 
+[private]
+_ci-setup:
+    @printf 'PORT=3002\n' >> "${GITHUB_ENV:?GITHUB_ENV is required}"
+
 [doc("Run one test file or an exact case in that file.")]
 test-file file case="":
     @ai-test-focus --runner vitest --file {{quote(file)}} {{if case == "" { "" } else { "--case " + quote(case) }}}
