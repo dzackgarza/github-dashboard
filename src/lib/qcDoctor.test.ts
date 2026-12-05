@@ -83,6 +83,48 @@ const goldenDoctorPayload = {
   exceptions: [],
 };
 
+const currentDoctorPayload = {
+  schema_version: 1,
+  tool_version: goldenDoctorPayload.tool_version,
+  target: goldenDoctorPayload.target,
+  declaration: {
+    path: "/tmp/github-dashboard-mvp-pr/justfile",
+    sha256: goldenDoctorPayload.declaration.sha256,
+    justfile_contract: { present: false, reason: "missing contract" },
+  },
+  declaration_hash: goldenDoctorPayload.declaration_hash,
+  declared_profile: "unknown",
+  effective_profile: "bun-python",
+  workflow_refs: goldenDoctorPayload.workflow_refs,
+  justfile_delegation: {
+    test: {
+      required_justfiles: ["bun.just", "python.just"],
+      observed: goldenDoctorPayload.justfile_delegation.test.observed,
+    },
+  },
+  label_alignment: {
+    observed_state: "misaligned",
+    missing: ["bug"],
+    drifted: [],
+    variants: [{ canonical: "enhancement", remote_variants: ["Enhancement"] }],
+    evidence: "canonical label taxonomy",
+  },
+  profile_proof_requirements: {
+    "bun-python": { profile: "bun-python", required_paths: ["package.json"], missing_paths: [] },
+  },
+  findings: [
+    {
+      severity: "error",
+      surface: "justfile_contract",
+      evidence: "missing contract",
+      remediation_commands: [],
+    },
+  ],
+  invalidation_inputs: goldenDoctorPayload.invalidation_inputs,
+  installation_state: "noncompliant",
+  global_status: "misconfigured",
+};
+
 const oldSchemaPayload = {
   schema_version: 1,
   tool: {
@@ -106,7 +148,7 @@ const oldSchemaPayload = {
 };
 
 describe("parseQCDoctorPayload", () => {
-  it("accepts the current doctor contract and preserves global_status as authoritative data", () => {
+  it("accepts the historical doctor contract and preserves global_status as authoritative data", () => {
     const parsed = parseQCDoctorPayload(goldenDoctorPayload);
 
     expect(parsed.global_status).toBe("stale");
@@ -114,6 +156,31 @@ describe("parseQCDoctorPayload", () => {
     expect(parsed.target.remote).toBe("git@github.com:dzackgarza/github-dashboard.git");
     expect(parsed.findings[0].surface).toBe("workflow_ref");
     expect(parsed.workflow_refs["review-pr.yml"].required_ref).toBe("release/v1");
+  });
+
+  it("preserves the current justfile-contract report without remapping", () => {
+    expect(parseQCDoctorPayload(currentDoctorPayload)).toEqual(currentDoctorPayload);
+  });
+
+  it("rejects mixed-generation and malformed current reports", () => {
+    expect(() =>
+      parseQCDoctorPayload({
+        ...currentDoctorPayload,
+        branch_protection: goldenDoctorPayload.branch_protection,
+      }),
+    ).toThrow(/schema drift/);
+    expect(() =>
+      parseQCDoctorPayload({ ...currentDoctorPayload, global_status: "blocked_upstream" }),
+    ).toThrow(/schema drift: global_status/);
+    expect(() =>
+      parseQCDoctorPayload({
+        ...currentDoctorPayload,
+        findings: [{ ...currentDoctorPayload.findings[0], surface: "manifest" }],
+      }),
+    ).toThrow(/schema drift: findings/);
+    expect(() =>
+      parseQCDoctorPayload({ ...goldenDoctorPayload, findings: currentDoctorPayload.findings }),
+    ).toThrow(/schema drift: findings/);
   });
 
   it("accepts every dashboard-recognized doctor status without remapping it", () => {
@@ -147,14 +214,18 @@ describe("parseQCDoctorPayload", () => {
     delete (missingFindings as { findings?: unknown }).findings;
 
     expect(() => parseQCDoctorPayload(missingFindings)).toThrow(/schema drift/);
-    expect(() => parseQCDoctorPayload({
-      ...goldenDoctorPayload,
-      global_status: "outdated",
-    })).toThrow(/schema drift: global_status/);
-    expect(() => parseQCDoctorPayload({
-      ...goldenDoctorPayload,
-      installation_state: "installed",
-    })).toThrow(/schema drift: installation_state/);
+    expect(() =>
+      parseQCDoctorPayload({
+        ...goldenDoctorPayload,
+        global_status: "outdated",
+      }),
+    ).toThrow(/schema drift: global_status/);
+    expect(() =>
+      parseQCDoctorPayload({
+        ...goldenDoctorPayload,
+        installation_state: "installed",
+      }),
+    ).toThrow(/schema drift: installation_state/);
   });
 });
 
@@ -167,7 +238,9 @@ describe("parseQCDoctorPayloadFromText", () => {
   });
 
   it("accepts only the explicit ai-review-ci doctor check-run fence", () => {
-    const parsed = parseQCDoctorPayloadFromText(`doctor payload\n\n\`\`\`ai-review-ci-doctor-json\n${JSON.stringify(goldenDoctorPayload)}\n\`\`\``);
+    const parsed = parseQCDoctorPayloadFromText(
+      `doctor payload\n\n\`\`\`ai-review-ci-doctor-json\n${JSON.stringify(goldenDoctorPayload)}\n\`\`\``,
+    );
 
     expect(parsed.tool_version).toBe("0.0.0");
   });
@@ -175,11 +248,11 @@ describe("parseQCDoctorPayloadFromText", () => {
   it("rejects incidental JSON in prose or generic JSON fences", () => {
     const payloadJson = JSON.stringify(goldenDoctorPayload);
 
-    expect(() => parseQCDoctorPayloadFromText(`summary before ${payloadJson} summary after`)).toThrow(
-      /raw JSON or a fenced ai-review-ci-doctor-json block/
-    );
+    expect(() =>
+      parseQCDoctorPayloadFromText(`summary before ${payloadJson} summary after`),
+    ).toThrow(/raw JSON or a fenced ai-review-ci-doctor-json block/);
     expect(() => parseQCDoctorPayloadFromText(`\`\`\`json\n${payloadJson}\n\`\`\``)).toThrow(
-      /raw JSON or a fenced ai-review-ci-doctor-json block/
+      /raw JSON or a fenced ai-review-ci-doctor-json block/,
     );
   });
 });

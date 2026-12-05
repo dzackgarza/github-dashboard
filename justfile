@@ -1,16 +1,41 @@
+ai_review_ci_schema_version := "1"
+ai_review_ci_profile := "bun-playwright"
+ai_review_ci_ref := "main"
+ai_review_ci_release_channel := "main"
+ai_review_ci_workflow_template_version := "1"
+ai_review_ci_local_delegation := "global-justfile"
+ai_review_ci_default_branch := "main"
+
+[doc("List available recipes.")]
+[private]
+default:
+    @just --list
+
 [private]
 dev:
-    npm run dev
+    direnv exec . bun run dev
 
 [private]
 build:
-    npm run build
+    bun run build
 
 [private]
 test:
-    npm run lint
-    npm run test:unit
-    npm run test:e2e
+    @just -f ~/ai-review-ci/justfiles/bun.just -d . _tsc
+    @just -f ~/ai-review-ci/justfiles/bun.just -d . _bun-test
+
+[private]
+test-ci:
+    @just -f ~/ai-review-ci/justfiles/bun.just -d . test-ci
+    @just -f ~/ai-review-ci/justfiles/bun.just -d . app-boot
+
+[private]
+app-boot:
+    @just -f ~/ai-review-ci/justfiles/bun.just -d . app-boot
+
+[private]
+_ci-setup:
+    @printf 'PORT=3002\n' >> "${GITHUB_ENV:?GITHUB_ENV is required}"
 
 [doc("Run one test file or an exact case in that file.")]
 test-file file case="":
@@ -24,7 +49,7 @@ test-commit:
 test-push:
     @ai-review-ci local-check --scope push
 
+[doc("Run the scheduled whole-tree audit (semgrep and debt scans) through the central implementation.")]
 [private]
-_ci-worker-node:
-    npm ci
-    bunx playwright install --with-deps
+ambient:
+    @just -f ~/ai-review-ci/justfiles/bun.just -d . ambient

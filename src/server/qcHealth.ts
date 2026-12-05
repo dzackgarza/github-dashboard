@@ -1,10 +1,8 @@
 import { spawnSync } from "node:child_process";
+import type { QCDoctorPayload, QCHealth } from "../lib/qcDoctor";
 import { parseQCDoctorPayloadFromText } from "../lib/qcDoctor";
-import type {
-  QCHealth,
-  QCDoctorPayload,
-} from "../lib/qcDoctor";
-import { LocalCheckoutStatus, normalizeGitHubRemote } from "./localCheckouts";
+import type { LocalCheckoutStatus } from "./localCheckouts";
+import { normalizeGitHubRemote } from "./localCheckouts";
 
 export type { QCHealth };
 
@@ -51,7 +49,10 @@ export interface DoctorCommandInvocation {
   args: string[];
 }
 
-export function buildLocalDoctorCommand(checkout: LocalCheckoutStatus, doctorCommand = AI_REVIEW_CI_DOCTOR_COMMAND): DoctorCommandInvocation {
+export function buildLocalDoctorCommand(
+  checkout: LocalCheckoutStatus,
+  doctorCommand = AI_REVIEW_CI_DOCTOR_COMMAND,
+): DoctorCommandInvocation {
   return {
     command: doctorCommand.command,
     args: [...doctorCommand.baseArgs, "--target", checkout.path, "--json"],
@@ -72,7 +73,11 @@ export const spawnCommandRunner: CommandRunner = (command, args) => {
   };
 };
 
-function healthFromPayload(payload: QCDoctorPayload, source: QCHealth["source"], sourceDetail: string): QCHealth {
+function healthFromPayload(
+  payload: QCDoctorPayload,
+  source: QCHealth["source"],
+  sourceDetail: string,
+): QCHealth {
   return {
     global_status: payload.global_status,
     source,
@@ -98,11 +103,16 @@ export function unavailableQCHealth(fullName: string, sourceDetail: string): QCH
   };
 }
 
-function formatCommandFailure(invocation: DoctorCommandInvocation, result: CommandResult, parseError: unknown): string {
+function formatCommandFailure(
+  invocation: DoctorCommandInvocation,
+  result: CommandResult,
+  parseError: unknown,
+): string {
   const parseDetail = parseError instanceof Error ? parseError.message : String(parseError);
-  const exitDetail = result.error
-    ? `spawn error: ${result.error}`
-    : `exit status: ${result.status}, signal: ${result.signal}`;
+  const exitDetail =
+    result.error !== null && result.error.length > 0
+      ? `spawn error: ${result.error}`
+      : `exit status: ${result.status}, signal: ${result.signal}`;
   const stderr = result.stderr.trim();
   const stdout = result.stdout.trim();
   return [
@@ -112,7 +122,9 @@ function formatCommandFailure(invocation: DoctorCommandInvocation, result: Comma
     `parse error: ${parseDetail}`,
     stderr ? `stderr: ${stderr}` : "",
     stdout ? `stdout: ${stdout}` : "",
-  ].filter(Boolean).join("\n");
+  ]
+    .filter(Boolean)
+    .join("\n");
 }
 
 function localDoctorFailureHealth(checkout: LocalCheckoutStatus, evidence: string): QCHealth {
@@ -134,13 +146,21 @@ function localDoctorFailureHealth(checkout: LocalCheckoutStatus, evidence: strin
   };
 }
 
-function assertPayloadMatchesLocalCheckout(fullName: string, checkout: LocalCheckoutStatus, payload: QCDoctorPayload) {
+function assertPayloadMatchesLocalCheckout(
+  fullName: string,
+  checkout: LocalCheckoutStatus,
+  payload: QCDoctorPayload,
+) {
   if (payload.target.root !== checkout.path) {
-    throw new Error(`local doctor target ${payload.target.root} does not match checkout ${checkout.path}.`);
+    throw new Error(
+      `local doctor target ${payload.target.root} does not match checkout ${checkout.path}.`,
+    );
   }
   const payloadFullName = normalizeGitHubRemote(payload.target.remote);
   if (payloadFullName !== fullName) {
-    throw new Error(`local doctor target remote ${payload.target.remote} does not match ${fullName}.`);
+    throw new Error(
+      `local doctor target remote ${payload.target.remote} does not match ${fullName}.`,
+    );
   }
 }
 
@@ -148,7 +168,7 @@ export function localDoctorQCHealth(
   fullName: string,
   checkout: LocalCheckoutStatus,
   commandRunner = spawnCommandRunner,
-  doctorCommand = AI_REVIEW_CI_DOCTOR_COMMAND
+  doctorCommand = AI_REVIEW_CI_DOCTOR_COMMAND,
 ): QCHealth {
   const invocation = buildLocalDoctorCommand(checkout, doctorCommand);
   const result = commandRunner(invocation.command, invocation.args);
@@ -156,28 +176,35 @@ export function localDoctorQCHealth(
   try {
     const payload = parseQCDoctorPayloadFromText(result.stdout);
     assertPayloadMatchesLocalCheckout(fullName, checkout, payload);
-    return healthFromPayload(payload, "local_doctor", `Local ai-review-ci doctor --target ${checkout.path} --json`);
+    return healthFromPayload(
+      payload,
+      "local_doctor",
+      `Local ai-review-ci doctor --target ${checkout.path} --json`,
+    );
   } catch (error) {
     return localDoctorFailureHealth(checkout, formatCommandFailure(invocation, result, error));
   }
 }
 
-export function extractQCDoctorHealthFromCheckRuns(fullName: string, checkRuns: CheckRunOutput[]): QCHealth | null {
+export function extractQCDoctorHealthFromCheckRuns(
+  fullName: string,
+  checkRuns: CheckRunOutput[],
+): QCHealth | null {
   const doctorRun = checkRuns.find((run) => run.name === "qc-doctor");
   if (!doctorRun) {
     return null;
   }
 
-  const text = [
-    doctorRun.output?.title,
-    doctorRun.output?.summary,
-    doctorRun.output?.text,
-  ].filter(Boolean).join("\n");
+  const text = [doctorRun.output?.title, doctorRun.output?.summary, doctorRun.output?.text]
+    .filter(Boolean)
+    .join("\n");
 
   const payload = parseQCDoctorPayloadFromText(text);
   const payloadFullName = normalizeGitHubRemote(payload.target.remote);
   if (payloadFullName !== fullName) {
-    throw new Error(`qc-doctor payload target remote ${payload.target.remote} does not match ${fullName}.`);
+    throw new Error(
+      `qc-doctor payload target remote ${payload.target.remote} does not match ${fullName}.`,
+    );
   }
 
   return healthFromPayload(payload, "qc_doctor_check", `GitHub check run ${doctorRun.name}`);
@@ -188,12 +215,17 @@ export function resolveQCHealthForProjection(
   checkout: LocalCheckoutStatus | null,
   checkRuns: CheckRunOutput[],
   commandRunner = spawnCommandRunner,
-  doctorCommand = AI_REVIEW_CI_DOCTOR_COMMAND
+  doctorCommand = AI_REVIEW_CI_DOCTOR_COMMAND,
 ): QCHealth {
   if (checkout) {
     return localDoctorQCHealth(fullName, checkout, commandRunner, doctorCommand);
   }
 
-  return extractQCDoctorHealthFromCheckRuns(fullName, checkRuns)
-    ?? unavailableQCHealth(fullName, "No qc-doctor check output or local ai-review-ci doctor payload was available.");
+  return (
+    extractQCDoctorHealthFromCheckRuns(fullName, checkRuns) ??
+    unavailableQCHealth(
+      fullName,
+      "No qc-doctor check output or local ai-review-ci doctor payload was available.",
+    )
+  );
 }

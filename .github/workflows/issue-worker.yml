@@ -21,6 +21,5 @@ jobs:
       issues: write
       actions: write
     with:
-      profile: docs-and-configs
+      profile: bun-playwright
       model: ${{ inputs.model || 'auto' }}
-      setup_recipe: _ci-worker-node
