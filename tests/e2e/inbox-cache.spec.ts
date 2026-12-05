@@ -10,6 +10,7 @@ import {
   type Page,
   test,
 } from "@playwright/test";
+import * as z from "zod";
 import {
   CommentSchema,
   ConfigResponseSchema,
@@ -1940,6 +1941,28 @@ async function ownedDashboardRepo(request: APIRequestContext): Promise<Repo> {
   return repo;
 }
 
+test("live missing repository branch lookup exposes a typed GraphQL rejection", async ({ request }) => {
+  const config = await request.get("/api/github/config");
+  assertResponseOk(config, "Live GitHub config");
+  const data = ConfigResponseSchema.parse(await config.json());
+  assert(data.user, "Live GitHub account is required");
+  const owner = data.user.login;
+  const name = `dashboard-missing-${randomUUID()}`;
+  const truth = await request.post("https://api.github.com/graphql", {
+    headers: githubApiHeaders(),
+    data: {
+      query: "query($owner:String!,$name:String!){repository(owner:$owner,name:$name){id}}",
+      variables: { owner, name },
+    },
+  });
+  assertResponseOk(truth, "Independent live GraphQL response");
+  const upstream = z.object({ errors: z.array(z.object({ type: z.string() })) }).parse(await truth.json());
+  expect(upstream.errors.map((error) => error.type)).toContain("NOT_FOUND");
+  const response = await request.get(`/api/github/repos/${owner}/${name}/branches`);
+  expect(response.status()).toBe(500);
+  expect(await response.json()).toMatchObject({ code: "github_graphql_error", reason: "graphql" });
+});
+
 async function listLiveItemNumbers(
   request: APIRequestContext,
   fullName: string,
@@ -2023,8 +2046,9 @@ test("live synchronization and list routes share the conditional cache and advan
   expect(((await index.json()) as ReposResponse).syncTimestamps[missing]).toBeUndefined();
   const missingBranches = await request.get(`/api/github/repos/${missing}/branches`);
   expect(missingBranches.status()).toBe(500);
-  expect(await missingBranches.json()).toEqual({
-    error: expect.stringContaining("GitHub GraphQL request failed"),
+  expect(await missingBranches.json()).toMatchObject({
+    code: "github_graphql_error",
+    reason: "graphql",
   });
 });
 

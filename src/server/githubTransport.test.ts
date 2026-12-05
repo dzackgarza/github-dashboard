@@ -35,7 +35,7 @@ it("fails closed on a real HTTP non-JSON response and a disconnected transport",
 it("does not accept HTTP, partial GraphQL, or missing-data failures", async () => {
   await expect(
     readGraphqlData(new Response("<html>Bad Gateway</html>", { status: 502 })),
-  ).rejects.toThrow("GitHub GraphQL request failed with status 502");
+  ).rejects.toMatchObject({ name: "GithubGraphqlError", reason: "http", upstreamStatus: 502 });
   await expect(
     readGraphqlData(
       Response.json({
@@ -43,11 +43,19 @@ it("does not accept HTTP, partial GraphQL, or missing-data failures", async () =
         errors: [{ message: "GraphQL failed" }],
       }),
     ),
-  ).rejects.toThrow("GraphQL failed");
+  ).rejects.toMatchObject({ name: "GithubGraphqlError", reason: "graphql" });
   for (const data of [undefined, null, false, 0, "", [], "not an object"]) {
-    await expect(readGraphqlData(Response.json({ data }))).rejects.toThrow(
-      "GitHub GraphQL response data is missing",
-    );
+    await expect(readGraphqlData(Response.json({ data }))).rejects.toMatchObject({ name: "GithubGraphqlError", reason: "invalid_payload" });
+  }
+  for (const response of [
+    new Response("not JSON", { status: 200 }),
+    Response.json(null),
+    Response.json({ data: { repository: null }, errors: [{ message: false }] }),
+  ]) {
+    await expect(readGraphqlData(response)).rejects.toMatchObject({
+      name: "GithubGraphqlError",
+      reason: "invalid_payload",
+    });
   }
   await expect(readGraphqlData(Response.json({ data: { repository: null } }))).resolves.toEqual({
     repository: null,
