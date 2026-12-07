@@ -879,20 +879,78 @@ async function* liveOpenPullRequests(request: APIRequestContext): AsyncGenerator
   const repos = await request.get("/api/github/repos");
   assertResponseOk(repos, "Live dashboard repository index");
   const reposPayload = (await repos.json()) as ReposResponse;
-  for (const repo of reposPayload.repos) {
-    const [owner, name] = repo.full_name.split("/");
-    const response = await request.get(`/api/github/repos/${owner}/${name}/prs`);
-    assertResponseOk(response, `Live dashboard PR list for ${repo.full_name}`);
-    const prsPayload = (await response.json()) as ApiPullRequest[];
-    assert(Array.isArray(prsPayload), `PR list for ${repo.full_name} is not an array`);
-    for (const pr of prsPayload) {
-      yield {
+  const counts = new Map<string, number>();
+  let login = "";
+  let cursor: string | null = null;
+  do {
+    const result: {
+      viewer: {
+        login: string;
+        repositories: {
+          nodes: { nameWithOwner: string; pullRequests: { totalCount: number } }[];
+          pageInfo: { hasNextPage: boolean; endCursor: string | null };
+        };
+      };
+    } = await liveGraphQL(
+      request,
+      `query ($cursor: String) {
+      viewer {
+        login
+        repositories(first: 100, after: $cursor, affiliations: [OWNER, COLLABORATOR, ORGANIZATION_MEMBER]) {
+          nodes { nameWithOwner pullRequests(states: OPEN) { totalCount } }
+          pageInfo { hasNextPage endCursor }
+        }
+      }
+    }`,
+      { cursor },
+    );
+    login = result.viewer.login;
+    for (const repo of result.viewer.repositories.nodes) {
+      counts.set(repo.nameWithOwner, repo.pullRequests.totalCount);
+    }
+    const page = result.viewer.repositories.pageInfo;
+    assert(!page.hasNextPage || (page.endCursor !== null && page.endCursor !== cursor));
+    cursor = page.hasNextPage ? page.endCursor : null;
+  } while (cursor !== null);
+  assert(login, "Live GitHub viewer login is required for witness ordering");
+  const priority = (repo: Repo): number => {
+    const count = counts.get(repo.full_name);
+    const owned = repo.full_name.startsWith(`${login}/`);
+    if (count === 0) return 4;
+    if (count === undefined) return owned ? 2 : 3;
+    return owned ? 0 : 1;
+  };
+  const ordered = [...reposPayload.repos].sort((a, b) => priority(a) - priority(b));
+  for (const group of [
+    ordered.filter((repo) => priority(repo) < 4),
+    ordered.filter((repo) => priority(repo) === 4),
+  ]) {
+    const queues: OpenPRSelection[][] = [];
+    for (const repo of group) {
+      const [owner, name] = repo.full_name.split("/");
+      const response = await request.get(`/api/github/repos/${owner}/${name}/prs`);
+      assertResponseOk(response, `Live dashboard PR list for ${repo.full_name}`);
+      const prsPayload = (await response.json()) as ApiPullRequest[];
+      assert(Array.isArray(prsPayload), `PR list for ${repo.full_name} is not an array`);
+      const selections = prsPayload.map((pr) => ({
         owner,
         name,
         fullName: repo.full_name,
         number: pr.number,
         title: pr.title,
-      };
+      }));
+      const first = selections.shift();
+      if (first !== undefined) yield first;
+      if (selections.length > 0) queues.push(selections);
+    }
+    while (queues.length > 0) {
+      for (let index = 0; index < queues.length; ) {
+        const selection = queues[index].shift();
+        assert(selection);
+        yield selection;
+        if (queues[index].length === 0) queues.splice(index, 1);
+        else index += 1;
+      }
     }
   }
 }
