@@ -75,6 +75,7 @@ interface RepoOwner {
 
 interface RepositoryFromApi {
   id: number;
+  node_id: string;
   name: string;
   full_name: string;
   description: string;
@@ -267,6 +268,7 @@ let globalRateLimit = {
 const serverRepoCache: Record<string, GithubCacheEntry> = {};
 const USER_REPOS_CACHE_KEY = "user-repos";
 const WORKSPACE_REPOS_CACHE_KEY = "workspace-repos";
+const USER_REPOS_PAGE_PREFIX = "user-repos-page:";
 const syncTimestamps: Record<string, string> = {};
 
 function addLog(repo: string, type: SyncLog["type"], message: string) {
@@ -357,24 +359,32 @@ async function githubGraphql<T>(query: string, variables: Record<string, unknown
   return readGraphqlData<T>(response);
 }
 
+const BRANCH_REF_FIELDS = `
+  pageInfo { endCursor hasNextPage }
+  nodes {
+    name
+    target {
+      __typename
+      ... on Commit { oid committedDate }
+    }
+  }
+`;
+
 const BRANCH_HEADS_QUERY = `
   query BranchHeads($owner: String!, $name: String!, $after: String) {
     repository(owner: $owner, name: $name) {
-      refs(refPrefix: "refs/heads/", first: 100, after: $after) {
-        pageInfo {
-          endCursor
-          hasNextPage
-        }
-        nodes {
-          name
-          target {
-            __typename
-            ... on Commit {
-              oid
-              committedDate
-            }
-          }
-        }
+      refs(refPrefix: "refs/heads/", first: 100, after: $after) { ${BRANCH_REF_FIELDS} }
+    }
+  }
+`;
+
+const REPOSITORY_BRANCH_BATCH_QUERY = `
+  query RepositoryBranchBatch($ids: [ID!]!) {
+    nodes(ids: $ids) {
+      ... on Repository {
+        id
+        nameWithOwner
+        refs(refPrefix: "refs/heads/", first: 100) { ${BRANCH_REF_FIELDS} }
       }
     }
   }
@@ -422,44 +432,36 @@ const RESOLVE_REVIEW_THREAD_MUTATION = `
   }
 `;
 
-async function fetchBranchHeadCommits(fullName: string): Promise<BranchHeadCommit[]> {
+async function fetchBranchHeadCommits(
+  fullName: string,
+  initial?: NonNullable<BranchRefsGraphqlData["repository"]>
+): Promise<BranchHeadCommit[]> {
   requireRepoFullName(fullName);
   const [owner, name] = fullName.split("/");
   const branches: BranchHeadCommit[] = [];
-  let cursor = "";
-  let hasNextPage = true;
-
-  while (hasNextPage) {
-    const variables: Record<string, string> = cursor.length > 0
-      ? { owner, name, after: cursor }
-      : { owner, name };
-    const graphqlData: BranchRefsGraphqlData = await githubGraphql<BranchRefsGraphqlData>(BRANCH_HEADS_QUERY, variables);
-    assert(graphqlData.repository, `GitHub repository ${fullName} was not found while reading branch heads.`);
-
-    const pageBranches = graphqlData.repository.refs.nodes.map((branch): BranchHeadCommit => {
+  const seenCursors = new Set<string>();
+  let cursor: string | null = null;
+  let current = initial;
+  for (;;) {
+    if (!current) {
+      const graphqlData: BranchRefsGraphqlData = await githubGraphql<BranchRefsGraphqlData>(BRANCH_HEADS_QUERY, { owner, name, after: cursor });
+      assert(graphqlData.repository, `GitHub repository ${fullName} was not found while reading branch heads.`);
+      current = graphqlData.repository;
+    }
+    for (const branch of current.refs.nodes) {
       assert(branch.target, `Branch ${branch.name} in ${fullName} has no target commit.`);
       assert(branch.target.__typename === "Commit", `Branch ${branch.name} in ${fullName} does not point at a commit.`);
       assert(typeof branch.target.oid === "string" && branch.target.oid.length > 0, `Branch ${branch.name} in ${fullName} is missing a commit oid.`);
       assert(typeof branch.target.committedDate === "string" && branch.target.committedDate.length > 0, `Branch ${branch.name} in ${fullName} is missing a commit date.`);
-      return {
-        name: branch.name,
-        commit: {
-          sha: branch.target.oid.slice(0, 8),
-          date: branch.target.committedDate
-        }
-      };
-    });
-    branches.push(...pageBranches);
-
-    const pageInfo = graphqlData.repository.refs.pageInfo;
-    hasNextPage = pageInfo.hasNextPage;
-    if (hasNextPage) {
-      assert(typeof pageInfo.endCursor === "string" && pageInfo.endCursor.length > 0, `Branch pagination for ${fullName} reported another page without a cursor.`);
-      cursor = pageInfo.endCursor;
+      branches.push({ name: branch.name, commit: { sha: branch.target.oid.slice(0, 8), date: branch.target.committedDate } });
     }
+    const { pageInfo } = current.refs;
+    if (!pageInfo.hasNextPage) return branches;
+    assert(typeof pageInfo.endCursor === "string" && pageInfo.endCursor.length > 0 && !seenCursors.has(pageInfo.endCursor), `Invalid or repeated branch pagination cursor for ${fullName}.`);
+    cursor = pageInfo.endCursor;
+    seenCursors.add(cursor);
+    current = undefined;
   }
-
-  return branches;
 }
 
 function activeRepositoriesFromApi(repos: RepositoryFromApi[]): RepositoryFromApi[] {
@@ -468,38 +470,103 @@ function activeRepositoriesFromApi(repos: RepositoryFromApi[]): RepositoryFromAp
 
 
 
-function resolveReposForTopicMutation(
-  reposResponse: { data: RepositoryFromApi[] | undefined; status: number; headers: Headers }
-): RepositoryFromApi[] {
-  if (reposResponse.status === 304) {
-    const cachedRepos = serverRepoCache[USER_REPOS_CACHE_KEY]?.data;
-    assert(Array.isArray(cachedRepos), "GitHub repository cache must be available before mutating a project topic.");
-    return cachedRepos as RepositoryFromApi[];
-  }
+type RepositoryIndexResult =
+  | { ok: true; repos: RepositoryFromApi[] }
+  | { ok: false; status: number };
 
-  const freshRepos = requireArray<RepositoryFromApi>(reposResponse.data, "GitHub repository list must be available before mutating a project topic.");
-  const activeRepos = activeRepositoriesFromApi(freshRepos);
-  cacheCommit(USER_REPOS_CACHE_KEY, activeRepos, reposResponse.headers);
-  return activeRepos;
+let repositoryIndexRefresh: Promise<RepositoryIndexResult> | undefined;
+let repositoryTopicRevision = 0;
+
+async function readRepositoryIndex(): Promise<RepositoryIndexResult> {
+  const revision = repositoryTopicRevision;
+  const pages = new Map<string, GithubCacheEntry>();
+  const repos: RepositoryFromApi[] = [];
+  const ids = new Set<number>();
+  let changed = false;
+  for (let page = 1; ; page += 1) {
+    const key = `${USER_REPOS_PAGE_PREFIX}${page}`;
+    const response = await githubFetch<RepositoryFromApi[]>(`/user/repos?per_page=100&sort=full_name&page=${page}`, key);
+    if (response.status !== 200 && response.status !== 304) {
+      return { ok: false, status: response.status };
+    }
+    const cached = serverRepoCache[key];
+    const data = requireArray<RepositoryFromApi>(
+      response.status === 304 ? cached?.data : response.data,
+      `GitHub repository page ${page} must be an array.`
+    );
+    assert(data.length <= 100, `GitHub repository page ${page} exceeds its requested size.`);
+    for (const repo of data) {
+      assert(Number.isSafeInteger(repo.id) && repo.id > 0 && !ids.has(repo.id), `Invalid or repeated GitHub repository ID on page ${page}.`);
+      ids.add(repo.id);
+      repos.push(repo);
+    }
+    if (response.status === 304) {
+      assert(cached, `GitHub repository page ${page} returned 304 without a cached page.`);
+      pages.set(key, cached);
+    } else {
+      changed = true;
+      pages.set(key, cacheResponse(data, response.headers, new Date()));
+    }
+    if (data.length < 100) break;
+  }
+  if (revision !== repositoryTopicRevision) return readRepositoryIndex();
+  const priorKeys = Object.keys(serverRepoCache).filter((key) => key.startsWith(USER_REPOS_PAGE_PREFIX));
+  const previous = serverRepoCache[USER_REPOS_CACHE_KEY];
+  if (!changed && previous && priorKeys.length === pages.size) {
+    return { ok: true, repos: requireArray<RepositoryFromApi>(previous.data, "Cached repository index must be an array.") };
+  }
+  for (const key of priorKeys) delete serverRepoCache[key];
+  for (const [key, entry] of pages) serverRepoCache[key] = entry;
+  const active = activeRepositoriesFromApi(repos);
+  cacheCommit(USER_REPOS_CACHE_KEY, active, new Headers());
+  delete serverRepoCache[WORKSPACE_REPOS_CACHE_KEY];
+  return { ok: true, repos: active };
+}
+
+function refreshRepositoryIndex(): Promise<RepositoryIndexResult> {
+  if (!repositoryIndexRefresh) {
+    repositoryIndexRefresh = readRepositoryIndex().finally(() => {
+      repositoryIndexRefresh = undefined;
+    });
+  }
+  return repositoryIndexRefresh;
 }
 
 const REPO_ENRICHMENT_CONCURRENCY = 4;
 
-async function normalizeRepositoriesForWorkspace(repos: RepositoryFromApi[]): Promise<RepositoryForWorkspace[]> {
-  const enriched = await pMap(
-    activeRepositoriesFromApi(repos),
-    async (repo): Promise<RepositoryForWorkspace> => {
-      assert(Number.isSafeInteger(repo.open_issues_count) && repo.open_issues_count >= 0, `Repository ${repo.full_name} must report a nonnegative open-issue count.`);
-      const branchHeads = await fetchBranchHeadCommits(repo.full_name);
-      return {
-        ...repo,
-        latest_commit_at: latestCommitTimestamp(branchHeads, repo.full_name)
-      };
-    },
-    { concurrency: REPO_ENRICHMENT_CONCURRENCY }
-  );
+const REPO_BRANCH_BATCH_SIZE = 20;
 
-  return enriched.sort(compareRepositoryActivity);
+type RepositoryBranchNode = NonNullable<BranchRefsGraphqlData["repository"]> & { id: string; nameWithOwner: string };
+
+async function enrichRepositoryBatch(repos: RepositoryFromApi[]): Promise<RepositoryForWorkspace[]> {
+  const ids = repos.map((repo) => {
+    assert(typeof repo.node_id === "string" && repo.node_id.length > 0, `Repository ${repo.full_name} is missing its GraphQL node ID.`);
+    return repo.node_id;
+  });
+  const result = await githubGraphql<{ nodes: (RepositoryBranchNode | null)[] }>(REPOSITORY_BRANCH_BATCH_QUERY, { ids });
+  const nodes = new Map<string, RepositoryBranchNode>();
+  for (const node of result.nodes) {
+    assert(node && !nodes.has(node.id), "Missing or repeated repository node in branch-head batch.");
+    nodes.set(node.id, node);
+  }
+  assert(nodes.size === repos.length, "Incomplete repository branch-head batch.");
+  return Promise.all(repos.map(async (repo): Promise<RepositoryForWorkspace> => {
+    const initial = nodes.get(repo.node_id);
+    assert(initial && initial.nameWithOwner === repo.full_name, `GitHub repository identity mismatch for ${repo.full_name}.`);
+    assert(Number.isSafeInteger(repo.open_issues_count) && repo.open_issues_count >= 0, `Repository ${repo.full_name} must report a nonnegative open-issue count.`);
+    const branchHeads = await fetchBranchHeadCommits(repo.full_name, initial);
+    return { ...repo, latest_commit_at: latestCommitTimestamp(branchHeads, repo.full_name) };
+  }));
+}
+
+async function normalizeRepositoriesForWorkspace(repos: RepositoryFromApi[]): Promise<RepositoryForWorkspace[]> {
+  const active = activeRepositoriesFromApi(repos);
+  const batches: RepositoryFromApi[][] = [];
+  for (let start = 0; start < active.length; start += REPO_BRANCH_BATCH_SIZE) {
+    batches.push(active.slice(start, start + REPO_BRANCH_BATCH_SIZE));
+  }
+  const enriched = await pMap(batches, enrichRepositoryBatch, { concurrency: REPO_ENRICHMENT_CONCURRENCY });
+  return enriched.flat().sort(compareRepositoryActivity);
 }
 
 function requireRepoFullName(value: unknown): string {
@@ -518,23 +585,18 @@ function cacheCommit<T>(key: string, data: T, headers: Headers): void {
 }
 
 function updateCachedRepoTopics(fullName: string, topics: string[]): void {
-  [USER_REPOS_CACHE_KEY, WORKSPACE_REPOS_CACHE_KEY]
-    .map((cacheKey) => serverRepoCache[cacheKey])
-    .filter((cached): cached is GithubCacheEntry => cached !== undefined)
-    .forEach((cached) => {
-      assert(Array.isArray(cached.data), "Cached repository data must be an array.");
-      const repos = cached.data as RepositoryFromApi[];
-      const index = repos.findIndex((repo) => repo.full_name === fullName);
-      if (index !== -1) {
-        repos[index] = { ...repos[index], topics };
-        cached.data = repos;
-        cached.lastSynced = new Date().toISOString();
-      }
-
-    });
-
+  repositoryTopicRevision += 1;
+  for (const [key, cached] of Object.entries(serverRepoCache)) {
+    if (key !== USER_REPOS_CACHE_KEY && key !== WORKSPACE_REPOS_CACHE_KEY && !key.startsWith(USER_REPOS_PAGE_PREFIX)) continue;
+    const repos = requireArray<RepositoryFromApi>(cached.data, "Cached repository data must be an array.");
+    const index = repos.findIndex((repo) => repo.full_name === fullName);
+    if (index !== -1) {
+      repos[index] = { ...repos[index], topics };
+      cached.lastSynced = new Date().toISOString();
+      if (key.startsWith(USER_REPOS_PAGE_PREFIX)) cached.etag = null;
+    }
+  }
 }
-
 
 interface GraphQLIssueNode {
   number: number;
@@ -732,58 +794,37 @@ app.get("/api/github/config", asyncHandler(async (_req, res) => {
   return res.status(status).json({ error: `GitHub token validation failed with status ${status}.` });
 }));
 
-app.get("/api/github/repos", asyncHandler(async (_req, res) => {
-  const rawRepoCache = serverRepoCache[USER_REPOS_CACHE_KEY];
-  const workspaceRepoCache = serverRepoCache[WORKSPACE_REPOS_CACHE_KEY];
+let workspaceRefresh: { source: RepositoryFromApi[]; revision: number; promise: Promise<RepositoryForWorkspace[]> } | undefined;
 
-  const { data, status, headers } = await githubFetch<RepositoryFromApi[]>("/user/repos?per_page=100&sort=updated", USER_REPOS_CACHE_KEY);
-
-  if (status === 304) {
-    if (workspaceRepoCache) {
-      assert(Array.isArray(workspaceRepoCache.data), "Cached workspace repository data must be an array.");
-      const cachedRepos = workspaceRepoCache.data as RepositoryForWorkspace[];
-      return res.json({
-        repos: cachedRepos,
-        projectTags: deriveProjectTagsFromRepos(cachedRepos),
-        syncTimestamps,
-        rateLimit: globalRateLimit
-      });
+async function refreshWorkspaceRepositories(repos: RepositoryFromApi[]): Promise<RepositoryForWorkspace[]> {
+  const cached = serverRepoCache[WORKSPACE_REPOS_CACHE_KEY];
+  if (cached && serverRepoCache[USER_REPOS_CACHE_KEY]?.data === repos) {
+    return requireArray<RepositoryForWorkspace>(cached.data, "Cached workspace repository data must be an array.");
+  }
+  const revision = repositoryTopicRevision;
+  if (workspaceRefresh?.source === repos && workspaceRefresh.revision === revision) return workspaceRefresh.promise;
+  const promise = normalizeRepositoriesForWorkspace(repos).then((workspaceRepos) => {
+    if (serverRepoCache[USER_REPOS_CACHE_KEY]?.data === repos && revision === repositoryTopicRevision) {
+      cacheCommit(WORKSPACE_REPOS_CACHE_KEY, workspaceRepos, new Headers());
+      recordIndexSync(workspaceRepos, syncTimestamps, new Date());
+      addLog("All Repos list", "SUCCESS", `Fetched ${workspaceRepos.length} repositories from live GitHub API with branch-head commit activity.`);
     }
+    return workspaceRepos;
+  }).finally(() => {
+    if (workspaceRefresh?.promise === promise) workspaceRefresh = undefined;
+  });
+  workspaceRefresh = { source: repos, revision, promise };
+  return promise;
+}
 
-    assert(rawRepoCache && Array.isArray(rawRepoCache.data), "Cached GitHub repository data must be available after a 304 response.");
-    const workspaceRepos = await normalizeRepositoriesForWorkspace(rawRepoCache.data as RepositoryFromApi[]);
-    serverRepoCache[WORKSPACE_REPOS_CACHE_KEY] = {
-      etag: rawRepoCache.etag,
-      data: workspaceRepos,
-      lastSynced: new Date().toISOString()
-    };
-    return res.json({
-      repos: workspaceRepos,
-      projectTags: deriveProjectTagsFromRepos(workspaceRepos),
-      syncTimestamps,
-      rateLimit: globalRateLimit
-    });
+app.get("/api/github/repos", asyncHandler(async (_req, res) => {
+  const index = await refreshRepositoryIndex();
+  if (!index.ok) {
+    addLog("All Repos list", "ERROR", `GitHub repositories request failed with status ${index.status}.`);
+    return res.status(index.status).json({ error: `GitHub repositories request failed with status ${index.status}.` });
   }
-
-  if (status === 200 && data) {
-    const activeRepos = activeRepositoriesFromApi(requireArray<RepositoryFromApi>(data, "GitHub repository list must be an array."));
-    cacheCommit(USER_REPOS_CACHE_KEY, activeRepos, headers);
-    const workspaceRepos = await normalizeRepositoriesForWorkspace(activeRepos);
-    cacheCommit(WORKSPACE_REPOS_CACHE_KEY, workspaceRepos, headers);
-
-    recordIndexSync(workspaceRepos, syncTimestamps, new Date());
-
-    addLog("All Repos list", "SUCCESS", `Fetched ${workspaceRepos.length} repositories from live GitHub API with branch-head commit activity.`);
-    return res.json({
-      repos: workspaceRepos,
-      projectTags: deriveProjectTagsFromRepos(workspaceRepos),
-      syncTimestamps,
-      rateLimit: globalRateLimit
-    });
-  }
-
-  addLog("All Repos list", "ERROR", `GitHub repositories request failed with status ${status}.`);
-  return res.status(status).json({ error: `GitHub repositories request failed with status ${status}.` });
+  const repos = await refreshWorkspaceRepositories(index.repos);
+  return res.json({ repos, projectTags: deriveProjectTagsFromRepos(repos), syncTimestamps, rateLimit: globalRateLimit });
 }));
 
 app.post("/api/github/repos/:owner/:repo/sync", asyncHandler(async (req, res) => {
@@ -1314,23 +1355,9 @@ app.get("/api/github/repos/:owner/:repo/prs/:number/details", asyncHandler(async
 }));
 
 app.get("/api/github/projects", asyncHandler(async (_req, res) => {
-  const cached = serverRepoCache[USER_REPOS_CACHE_KEY];
-
-  const { data, status, headers } = await githubFetch<RepositoryFromApi[]>("/user/repos?per_page=100&sort=updated", USER_REPOS_CACHE_KEY);
-
-  if (status === 304 && cached) {
-    assert(Array.isArray(cached.data), "Cached repository data must be an array.");
-    return res.json(deriveProjectTagsFromRepos(cached.data as RepositoryFromApi[]));
-  }
-
-  if (status === 200 && data) {
-    const repos = requireArray<RepositoryFromApi>(data, "GitHub repository list must be an array.");
-    const activeRepos = activeRepositoriesFromApi(repos);
-    cacheCommit(USER_REPOS_CACHE_KEY, activeRepos, headers);
-    return res.json(deriveProjectTagsFromRepos(activeRepos));
-  }
-
-  return res.status(status).json({ error: `GitHub repository topics request failed with status ${status}.` });
+  const index = await refreshRepositoryIndex();
+  if (!index.ok) return res.status(index.status).json({ error: `GitHub repository topics request failed with status ${index.status}.` });
+  return res.json(deriveProjectTagsFromRepos(index.repos));
 }));
 
 app.put("/api/github/repos/:owner/:repo/topics", asyncHandler(async (req, res) => {
@@ -1361,14 +1388,9 @@ app.delete("/api/github/projects/:topic", asyncHandler(async (req, res) => {
   const { topic } = req.params;
   assertValidProjectTopicName(topic);
 
-  const reposResponse = await githubFetch<RepositoryFromApi[]>("/user/repos?per_page=100&sort=updated", USER_REPOS_CACHE_KEY);
-  if (reposResponse.status !== 304 && !(reposResponse.status === 200 && reposResponse.data)) {
-    return res.status(reposResponse.status).json({ error: `GitHub repository topics request failed with status ${reposResponse.status}.` });
-  }
-
-  const repos = resolveReposForTopicMutation(reposResponse);
-
-  const reposWithTopic = repos.filter((repo) => repo.topics.includes(topic));
+  const index = await refreshRepositoryIndex();
+  if (!index.ok) return res.status(index.status).json({ error: `GitHub repository topics request failed with status ${index.status}.` });
+  const reposWithTopic = index.repos.filter((repo) => repo.topics.includes(topic));
   const updatedRepos = await pMap(
     reposWithTopic,
     async (repo): Promise<string> => {

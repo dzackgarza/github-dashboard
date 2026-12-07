@@ -2,6 +2,8 @@ import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { realpathSync } from "node:fs";
+import { Octokit } from "@octokit/core";
+import { paginateRest } from "@octokit/plugin-paginate-rest";
 import {
   type APIRequestContext,
   type APIResponse,
@@ -157,11 +159,6 @@ interface GitHubPullRequestResponse {
   body: string | null;
 }
 
-interface GitHubRepoTruth {
-  full_name: string;
-  archived: boolean;
-}
-
 function parseTimestamp(label: string, value: string): number {
   const parsed = Date.parse(value);
   if (Number.isNaN(parsed)) {
@@ -245,18 +242,11 @@ test("repos endpoint exposes latest branch-head commit activity and sorts newest
   request,
 }) => {
   const reposPayload = (await (await request.get("/api/github/repos")).json()) as ReposResponse;
-  const githubReposResponse = await request.get(
-    "https://api.github.com/user/repos?per_page=100&sort=updated",
-    {
-      headers: githubApiHeaders(),
-    },
-  );
-  if (!githubReposResponse.ok()) {
-    throw new Error(
-      `GitHub repository truth request failed with HTTP ${githubReposResponse.status()}.`,
-    );
-  }
-  const githubRepos = (await githubReposResponse.json()) as GitHubRepoTruth[];
+  const github = new (Octokit.plugin(paginateRest))({ auth: githubApiHeaders().Authorization });
+  const githubRepos = await github.paginate("GET /user/repos", {
+    per_page: 100,
+    sort: "full_name",
+  });
   const expectedActiveRepoNames = githubRepos
     .filter((repo) => !repo.archived)
     .map((repo) => repo.full_name)
