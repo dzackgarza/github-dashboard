@@ -10,6 +10,7 @@ import {
   Search,
   Tag,
 } from "lucide-react";
+import pMap from "p-map";
 import { useEffect, useMemo, useState } from "react";
 import * as z from "zod";
 import { useWorkspace } from "../context/WorkspaceContext";
@@ -43,6 +44,7 @@ type InboxActivityItem = z.infer<typeof InboxItemSchema>;
 type InboxCachePayload = z.infer<typeof InboxCacheSchema>;
 
 const INBOX_CACHE_PREFIX = "github_dashboard_inbox_cache";
+const INBOX_REFRESH_CONCURRENCY = 4;
 
 function getInboxItemTestId(item: InboxActivityItem): string {
   return `inbox-item-${item.type}-${item.repoFullName.replace(/\//g, "-")}-${item.number}`;
@@ -122,6 +124,8 @@ export default function WelcomeDashboard() {
     }
 
     let isMounted = true;
+    const controller = new AbortController();
+    const { signal } = controller;
     const repoSignature = getRepoSignature(repos);
     const cacheKey = getInboxCacheKey(login);
 
@@ -153,16 +157,17 @@ export default function WelcomeDashboard() {
 
     const pullAllRepoData = async () => {
       try {
-        await Promise.all(
-          repos.map(async (repo) => {
+        await pMap(
+          repos,
+          async (repo) => {
             try {
               const [owner, name] = repo.full_name.split("/");
               const issues = await readPayload(
-                await fetch(`/api/github/repos/${owner}/${name}/issues`),
+                await fetch(`/api/github/repos/${owner}/${name}/issues`, { signal }),
                 z.array(IssueSchema),
               );
               const prs = await readPayload(
-                await fetch(`/api/github/repos/${owner}/${name}/prs`),
+                await fetch(`/api/github/repos/${owner}/${name}/prs`, { signal }),
                 z.array(PullRequestSchema),
               );
               accumIssues.push(
@@ -197,7 +202,8 @@ export default function WelcomeDashboard() {
                 setFetchProgress({ done: completed, total: repos.length });
               }
             }
-          }),
+          },
+          { concurrency: INBOX_REFRESH_CONCURRENCY, signal },
         );
         if (isMounted) {
           const combined = [...accumIssues, ...accumPRs].sort(
@@ -209,6 +215,7 @@ export default function WelcomeDashboard() {
           setIsShowingCachedInbox(false);
         }
       } catch (err) {
+        controller.abort();
         if (isMounted) {
           setInboxError(err instanceof Error ? err.message : String(err));
         }
@@ -223,6 +230,7 @@ export default function WelcomeDashboard() {
 
     return () => {
       isMounted = false;
+      controller.abort();
     };
   }, [repos, login]);
 

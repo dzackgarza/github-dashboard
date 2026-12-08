@@ -1041,8 +1041,8 @@ function normalizedRepoTestId(fullName: string): string {
 async function openPullRequestPanel(page: Page, pr: OpenPRSelection): Promise<void> {
   const normalizedRepo = normalizedRepoTestId(pr.fullName);
   const repoRow = page.getByTestId(`sidebar-repo-${normalizedRepo}`);
-  if (!(await repoRow.isVisible())) {
-    await page.getByRole("button", { name: /^Repos \d+/ }).click();
+  if (!(await page.getByTestId("sidebar-all-repos-header").isVisible())) {
+    await page.getByTitle("Explorer (Repos & Projects)").click();
   }
   await expect(repoRow).toBeVisible();
 
@@ -1562,11 +1562,14 @@ test("reopened Inbox renders cached items while live refresh is active", async (
 
   await page.goto("/", { waitUntil: "domcontentloaded" });
 
-  await expect(page.getByText(/Updating cached Inbox/)).toBeVisible();
-  await expect(page.getByText(/Cached .* ago/)).toBeVisible();
-  await expect(page.getByText(cacheCandidate.title).first()).toBeVisible();
-
-  releaseRefresh();
+  try {
+    await expect(page.getByText(/Updating cached Inbox/)).toBeVisible();
+    await expect(page.getByText(/Cached .* ago/)).toBeVisible();
+    await expect(page.getByText(cacheCandidate.title).first()).toBeVisible();
+    await expect.poll(() => delayedLiveRefreshCalls).toBe(Math.min(4, reposPayload.repos.length));
+  } finally {
+    releaseRefresh();
+  }
   await expect.poll(() => delayedLiveRefreshCalls).toBeGreaterThan(0);
 });
 
@@ -2168,11 +2171,14 @@ async function assertLiveThreadPresentation(
 ) {
   await page.goto("/", { waitUntil: "domcontentloaded" });
   await openPullRequestPanel(page, selection);
+  const sidebar = page.getByTestId("pr-detail-sidebar");
   await expect(
-    page.getByText(`${threads.length} outstanding discussion threads remaining`),
+    sidebar.getByText(`${threads.length} outstanding discussion threads remaining`, {
+      exact: true,
+    }),
   ).toBeVisible();
   for (const thread of threads) {
-    await expect(page.getByText(thread.path, { exact: true }).first()).toBeVisible();
+    await expect(sidebar.getByText(thread.path, { exact: true }).first()).toBeVisible();
   }
 }
 
