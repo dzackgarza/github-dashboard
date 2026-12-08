@@ -18,7 +18,7 @@ import {
   validReviewCommentCount,
   type SecurityPageResponse,
 } from "./src/server/githubTelemetry";
-import { GithubGraphqlError, readGithubResponse, readGraphqlData, readSecurityResponse } from "./src/server/githubTransport";
+import { GithubGraphqlError, readGithubResponse, readGraphqlData, readRepositoryBranchBatch, readSecurityResponse } from "./src/server/githubTransport";
 import { assertValidProjectTopicName, deriveProjectTagsFromRepos } from "./src/utils/projectTopics";
 import { classifyResumePacket, countUnresolvedReviewThreads, extractClosingIssueReferences } from "./src/lib/activeWork";
 import {
@@ -543,9 +543,11 @@ async function enrichRepositoryBatch(repos: RepositoryFromApi[]): Promise<Reposi
     assert(typeof repo.node_id === "string" && repo.node_id.length > 0, `Repository ${repo.full_name} is missing its GraphQL node ID.`);
     return repo.node_id;
   });
-  const result = await githubGraphql<{ nodes: (RepositoryBranchNode | null)[] }>(REPOSITORY_BRANCH_BATCH_QUERY, { ids });
+  const result = await readRepositoryBranchBatch(ids, (batchIds) =>
+    githubGraphql<{ nodes: (RepositoryBranchNode | null)[] }>(REPOSITORY_BRANCH_BATCH_QUERY, { ids: batchIds }),
+  );
   const nodes = new Map<string, RepositoryBranchNode>();
-  for (const node of result.nodes) {
+  for (const node of result) {
     assert(node && !nodes.has(node.id), "Missing or repeated repository node in branch-head batch.");
     nodes.set(node.id, node);
   }

@@ -65,6 +65,13 @@ export async function readGraphqlData<T>(response: Response): Promise<T> {
   return data as T;
 }
 
+export async function readRepositoryBranchBatch<T>(
+  ids: string[],
+  read: (ids: string[]) => Promise<{ nodes: T[] }>,
+): Promise<T[]> {
+  return (await read(ids)).nodes;
+}
+
 export async function readSecurityResponse(
   request: Promise<SecurityPageResponse>,
 ): Promise<SecurityPageResponse | undefined> {
