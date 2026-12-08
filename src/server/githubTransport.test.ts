@@ -1,7 +1,12 @@
 import { once } from "node:events";
 import { createServer } from "node:http";
 import { expect, it } from "vitest";
-import { readGithubResponse, readGraphqlData, readRepositoryBranchBatch, readSecurityResponse } from "./githubTransport";
+import {
+  readGithubResponse,
+  readGraphqlData,
+  readRepositoryBranchBatch,
+  readSecurityResponse,
+} from "./githubTransport";
 
 it("fails closed on a real HTTP non-JSON response and a disconnected transport", async () => {
   const server = createServer((request, response) => {
@@ -65,47 +70,67 @@ it("does not accept HTTP, partial GraphQL, or missing-data failures", async () =
   });
 });
 
-
-it.each([502, 504])("splits only timed-out repository reads and preserves every returned node (%i)", async (timeoutStatus) => {
-  const calls: string[][] = [];
-  const server = createServer(async (request, response) => {
-    const chunks: Buffer[] = [];
-    for await (const chunk of request) chunks.push(Buffer.from(chunk));
-    const { variables: { ids } } = JSON.parse(Buffer.concat(chunks).toString()) as { variables: { ids: string[] } };
-    calls.push(ids);
-    if (ids.includes("forbidden")) {
-      response.writeHead(403);
-      response.end();
-    } else if (ids.length > 2 || ids.includes("unavailable")) {
-      response.writeHead(timeoutStatus);
-      response.end();
-    } else {
-      response.writeHead(200, { "content-type": "application/json" });
-      response.end(JSON.stringify({ data: { nodes: ids.map((id) => ({ id })) } }));
+it.each([502, 504])(
+  "splits only timed-out repository reads and preserves every returned node (%i)",
+  async (timeoutStatus) => {
+    const calls: string[][] = [];
+    const server = createServer((request, response) => {
+      request.setEncoding("utf8");
+      let body = "";
+      request.on("data", (chunk: string) => {
+        body += chunk;
+      });
+      request.on("end", () => {
+        const {
+          variables: { ids },
+        } = JSON.parse(body) as { variables: { ids: string[] } };
+        calls.push(ids);
+        if (ids.includes("forbidden")) {
+          response.writeHead(403);
+          response.end();
+        } else if (ids.length > 2 || ids.includes("unavailable")) {
+          response.writeHead(timeoutStatus);
+          response.end();
+        } else {
+          response.writeHead(200, { "content-type": "application/json" });
+          response.end(JSON.stringify({ data: { nodes: ids.map((id) => ({ id })) } }));
+        }
+      });
+    });
+    server.listen(0, "127.0.0.1");
+    await once(server, "listening");
+    try {
+      const address = server.address();
+      if (address === null || typeof address === "string") {
+        throw new Error("No HTTP listener address");
+      }
+      const read = async (ids: string[]) =>
+        readGraphqlData<{ nodes: { id: string }[] }>(
+          await fetch(`http://127.0.0.1:${address.port}/graphql`, {
+            method: "POST",
+            headers: { "content-type": "application/json" },
+            body: JSON.stringify({ variables: { ids } }),
+          }),
+        );
+      const ids = ["a", "b", "c", "d", "e"];
+      await expect(readRepositoryBranchBatch(ids, read)).resolves.toEqual(
+        ids.map((id) => ({ id })),
+      );
+      expect(calls).toEqual([ids, ["a", "b"], ["c", "d", "e"], ["c"], ["d", "e"]]);
+      calls.length = 0;
+      await expect(readRepositoryBranchBatch(["a", "forbidden"], read)).rejects.toMatchObject({
+        upstreamStatus: 403,
+      });
+      expect(calls).toEqual([["a", "forbidden"]]);
+      calls.length = 0;
+      await expect(readRepositoryBranchBatch(["unavailable"], read)).rejects.toMatchObject({
+        upstreamStatus: timeoutStatus,
+      });
+      expect(calls).toEqual([["unavailable"]]);
+    } finally {
+      const closed = once(server, "close");
+      server.close();
+      await closed;
     }
-  });
-  server.listen(0, "127.0.0.1");
-  await once(server, "listening");
-  try {
-    const address = server.address();
-    if (address === null || typeof address === "string") throw new Error("No HTTP listener address");
-    const read = async (ids: string[]) => readGraphqlData<{ nodes: { id: string }[] }>(await fetch(`http://127.0.0.1:${address.port}/graphql`, {
-      method: "POST",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify({ variables: { ids } }),
-    }));
-    const ids = ["a", "b", "c", "d", "e"];
-    await expect(readRepositoryBranchBatch(ids, read)).resolves.toEqual(ids.map((id) => ({ id })));
-    expect(calls).toEqual([ids, ["a", "b"], ["c", "d", "e"], ["c"], ["d", "e"]]);
-    calls.length = 0;
-    await expect(readRepositoryBranchBatch(["a", "forbidden"], read)).rejects.toMatchObject({ upstreamStatus: 403 });
-    expect(calls).toEqual([["a", "forbidden"]]);
-    calls.length = 0;
-    await expect(readRepositoryBranchBatch(["unavailable"], read)).rejects.toMatchObject({ upstreamStatus: timeoutStatus });
-    expect(calls).toEqual([["unavailable"]]);
-  } finally {
-    const closed = once(server, "close");
-    server.close();
-    await closed;
-  }
-});
+  },
+);

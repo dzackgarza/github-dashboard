@@ -1,3 +1,4 @@
+import type { IDockviewPanelProps } from "dockview";
 import {
   Activity,
   AlertCircle,
@@ -11,7 +12,7 @@ import {
   Tag,
 } from "lucide-react";
 import pMap from "p-map";
-import { useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState, useSyncExternalStore } from "react";
 import * as z from "zod";
 import { useWorkspace } from "../context/WorkspaceContext";
 import { IssueSchema, PullRequestSchema, readPayload } from "../lib/githubPayload";
@@ -90,7 +91,16 @@ function writeInboxCache(cacheKey: string, repoSignature: string, items: InboxAc
   return payload;
 }
 
-export default function WelcomeDashboard() {
+export default function WelcomeDashboard({ api }: IDockviewPanelProps) {
+  const subscribe = useCallback(
+    (onChange: () => void) => {
+      const subscription = api.onDidVisibilityChange(onChange);
+      return () => subscription.dispose();
+    },
+    [api],
+  );
+  const getVisibility = useCallback(() => api.isVisible, [api]);
+  const isVisible = useSyncExternalStore(subscribe, getVisibility);
   const {
     repos,
     projectTags,
@@ -114,6 +124,9 @@ export default function WelcomeDashboard() {
 
   const login = githubUser?.login;
   useEffect(() => {
+    if (!isVisible) {
+      return;
+    }
     setInboxError(null);
     if (repos.length === 0 || login === undefined || login.length === 0) {
       setIsLatchingDetails(false);
@@ -241,7 +254,7 @@ export default function WelcomeDashboard() {
       isMounted = false;
       controller.abort();
     };
-  }, [repos, login]);
+  }, [repos, login, isVisible]);
 
   const inboxLabels = useMemo(() => {
     const labelsByName = new Map<string, Label>();

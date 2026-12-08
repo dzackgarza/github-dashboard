@@ -635,7 +635,7 @@ export default function App() {
 
   const components = useMemo(() => {
     return {
-      welcome: () => <WelcomeDashboard />,
+      welcome: WelcomeDashboard,
       explorer: (props: IDockviewPanelProps<DockPanelParams>) => (
         <RepositoryExplorer panelParams={props.params} />
       ),
