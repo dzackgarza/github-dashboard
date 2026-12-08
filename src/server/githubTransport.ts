@@ -69,7 +69,22 @@ export async function readRepositoryBranchBatch<T>(
   ids: string[],
   read: (ids: string[]) => Promise<{ nodes: T[] }>,
 ): Promise<T[]> {
-  return (await read(ids)).nodes;
+  try {
+    return (await read(ids)).nodes;
+  } catch (error) {
+    if (
+      !(error instanceof GithubGraphqlError) ||
+      error.reason !== "http" ||
+      (error.upstreamStatus !== 502 && error.upstreamStatus !== 504) ||
+      ids.length <= 1
+    ) {
+      throw error;
+    }
+    const middle = Math.floor(ids.length / 2);
+    const first = await readRepositoryBranchBatch(ids.slice(0, middle), read);
+    const second = await readRepositoryBranchBatch(ids.slice(middle), read);
+    return [...first, ...second];
+  }
 }
 
 export async function readSecurityResponse(
