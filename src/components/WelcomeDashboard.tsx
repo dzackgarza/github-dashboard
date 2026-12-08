@@ -128,10 +128,12 @@ export default function WelcomeDashboard() {
     const { signal } = controller;
     const repoSignature = getRepoSignature(repos);
     const cacheKey = getInboxCacheKey(login);
+    let hasCachedInbox = false;
 
     try {
       const cachedInbox = readInboxCache(cacheKey, repoSignature);
       if (cachedInbox) {
+        hasCachedInbox = true;
         setActivityItems(cachedInbox.items);
         setInboxCacheLoadedAt(cachedInbox.cachedAt);
         setIsShowingCachedInbox(true);
@@ -154,6 +156,10 @@ export default function WelcomeDashboard() {
     const accumIssues: InboxActivityItem[] = [];
     const accumPRs: InboxActivityItem[] = [];
     let completed = 0;
+    const collectedItems = () =>
+      [...accumIssues, ...accumPRs].sort(
+        (a, b) => new Date(b.created_at).getTime() - new Date(a.created_at).getTime(),
+      );
 
     const pullAllRepoData = async () => {
       try {
@@ -192,23 +198,23 @@ export default function WelcomeDashboard() {
                   }),
                 ),
               );
+              if (isMounted && !signal.aborted) {
+                completed++;
+                setFetchProgress({ done: completed, total: repos.length });
+                if (!hasCachedInbox && (issues.length > 0 || prs.length > 0)) {
+                  setActivityItems(collectedItems());
+                }
+              }
             } catch (err) {
               throw new Error(
                 `Unable to refresh inbox for ${repo.full_name}: ${err instanceof Error ? err.message : String(err)}`,
               );
-            } finally {
-              if (isMounted) {
-                completed++;
-                setFetchProgress({ done: completed, total: repos.length });
-              }
             }
           },
           { concurrency: INBOX_REFRESH_CONCURRENCY, signal },
         );
         if (isMounted) {
-          const combined = [...accumIssues, ...accumPRs].sort(
-            (a, b) => new Date(b.created_at).getTime() - new Date(a.created_at).getTime(),
-          );
+          const combined = collectedItems();
           const cachePayload = writeInboxCache(cacheKey, repoSignature, combined);
           setActivityItems(combined);
           setInboxCacheLoadedAt(cachePayload.cachedAt);
@@ -217,6 +223,9 @@ export default function WelcomeDashboard() {
       } catch (err) {
         controller.abort();
         if (isMounted) {
+          if (!hasCachedInbox) {
+            setActivityItems([]);
+          }
           setInboxError(err instanceof Error ? err.message : String(err));
         }
       } finally {
