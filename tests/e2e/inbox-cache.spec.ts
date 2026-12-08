@@ -906,8 +906,12 @@ async function* liveOpenPullRequests(request: APIRequestContext): AsyncGenerator
   const priority = (repo: Repo): number => {
     const count = counts.get(repo.full_name);
     const owned = repo.full_name.startsWith(`${login}/`);
-    if (count === 0) return 4;
-    if (count === undefined) return owned ? 2 : 3;
+    if (count === 0) {
+      return 4;
+    }
+    if (count === undefined) {
+      return owned ? 2 : 3;
+    }
     return owned ? 0 : 1;
   };
   const ordered = [...reposPayload.repos].sort((a, b) => priority(a) - priority(b));
@@ -930,16 +934,23 @@ async function* liveOpenPullRequests(request: APIRequestContext): AsyncGenerator
         title: pr.title,
       }));
       const first = selections.shift();
-      if (first !== undefined) yield first;
-      if (selections.length > 0) queues.push(selections);
+      if (first !== undefined) {
+        yield first;
+      }
+      if (selections.length > 0) {
+        queues.push(selections);
+      }
     }
     while (queues.length > 0) {
       for (let index = 0; index < queues.length; ) {
         const selection = queues[index].shift();
         assert(selection);
         yield selection;
-        if (queues[index].length === 0) queues.splice(index, 1);
-        else index += 1;
+        if (queues[index].length === 0) {
+          queues.splice(index, 1);
+        } else {
+          index += 1;
+        }
       }
     }
   }
@@ -2786,12 +2797,15 @@ test("PR detail preserves live GitHub issue claims, draft, truncation and QC pro
   let witness: { selection: OpenPRSelection; truth: LiveDetailControl } | undefined;
   for await (const selection of liveOpenPullRequests(request)) {
     const truth = await liveDetailControl(request, selection);
-    if (truth.closingIssuesReferences.nodes.length === 0) continue;
+    if (truth.closingIssuesReferences.nodes.length === 0) {
+      continue;
+    }
     if (
       (await readLivePrTelemetry(githubApiHeaders(), selection.fullName, selection.number)).kind !==
       "available"
-    )
+    ) {
       continue;
+    }
     witness = { selection, truth };
     break;
   }
