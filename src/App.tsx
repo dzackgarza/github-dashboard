@@ -1,17 +1,44 @@
-import React, { useState, useEffect, useMemo, useRef } from "react";
-import { Github } from "lucide-react";
+import type { DockviewApi, DockviewReadyEvent, IDockviewPanelProps } from "dockview";
+import { DockviewReact } from "dockview";
+import { RefreshCw } from "lucide-react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import * as z from "zod";
+import CommandPalette from "./components/CommandPalette";
+import IssueDetailView from "./components/IssueDetailView";
+import PRDetailView from "./components/PRDetailView";
+import RepositoryExplorer from "./components/RepositoryExplorer";
 import VSCodeActivityBar from "./components/VSCodeActivityBar";
 import VSCodeSidebar from "./components/VSCodeSidebar";
 import WelcomeDashboard from "./components/WelcomeDashboard";
-import RepositoryExplorer from "./components/RepositoryExplorer";
-import IssueDetailView from "./components/IssueDetailView";
-import PRDetailView from "./components/PRDetailView";
-import CommandPalette from "./components/CommandPalette";
 import { WorkspaceContext } from "./context/WorkspaceContext";
-import { Repo, ProjectTag, SyncLog, RateLimit, Tab, Issue, PullRequest } from "./types";
-import { DockviewReact, DockviewReadyEvent, IDockviewPanelProps, DockviewApi } from "dockview";
+import {
+  ConfigResponseSchema,
+  IssueSchema,
+  PullRequestSchema,
+  RateLimitSchema,
+  ReposResponseSchema,
+  readPayload,
+  SyncLogSchema,
+  SyncResponseSchema,
+  TopicsResponseSchema,
+} from "./lib/githubPayload";
+import type { Issue, ProjectTag, PullRequest, RateLimit, Repo, SyncLog, Tab, User } from "./types";
+import {
+  deriveProjectTagsFromWorkspaceRepos,
+  normalizeProjectTopicName,
+} from "./utils/projectTopics";
 
 type ProjectMutationStatus = "queued" | "saving" | "saved" | "error";
+
+type DockPanelParams = {
+  owner?: string;
+  repoName?: string;
+  number?: number;
+  data?: Issue | PullRequest;
+  explorerMode?: "repositories" | "projects" | "repo" | "project";
+  repoFullName?: string;
+  projectId?: string;
+};
 
 interface ProjectMutationNotification {
   id: string;
@@ -20,38 +47,137 @@ interface ProjectMutationNotification {
   detail: string;
 }
 
-interface QueuedProjectMutation {
-  id: string;
-  label: string;
-  computeNextTags: (currentTags: ProjectTag[]) => ProjectTag[];
+type PanelRequestRejection = unknown;
+
+type DetailPanelParams<T> = { owner?: string; repoName?: string; number?: number; data?: T };
+
+type DetailPanelKind<T> = {
+  collection: "issues" | "prs";
+  name: string;
+  endpointLabel: string;
+  schema: z.ZodType<T>;
+};
+
+const issuePanelKind: DetailPanelKind<Issue> = {
+  collection: "issues",
+  name: "issue",
+  endpointLabel: "Issue",
+  schema: IssueSchema,
+};
+
+const prPanelKind: DetailPanelKind<PullRequest> = {
+  collection: "prs",
+  name: "pull request",
+  endpointLabel: "PR",
+  schema: PullRequestSchema,
+};
+
+function detailPanelPath<T>(params: DetailPanelParams<T>, kind: DetailPanelKind<T>) {
+  const { owner, repoName, number } = params;
+  if (
+    typeof owner !== "string" ||
+    owner.length === 0 ||
+    typeof repoName !== "string" ||
+    repoName.length === 0 ||
+    typeof number !== "number" ||
+    !Number.isInteger(number) ||
+    number <= 0
+  ) {
+    return null;
+  }
+  return `/api/github/repos/${owner}/${repoName}/${kind.collection}/${number}`;
 }
 
-function DockviewIssueWrapper({ params, api }: IDockviewPanelProps<{ owner?: string; repoName?: string; number?: number; data?: any }>) {
-  const [issue, setIssue] = useState<any>(params.data);
-  const [loading, setLoading] = useState(!params.data);
+async function fetchPanelItem<T>(path: string, kind: DetailPanelKind<T>, operation: string) {
+  const response = await fetch(path);
+  if (!response.ok) {
+    throw new Error(`${kind.endpointLabel} ${operation} failed with ${response.status}`);
+  }
+  return readPayload(response, kind.schema);
+}
+
+function panelError<T>(
+  kind: DetailPanelKind<T>,
+  number: number | undefined,
+  operation: string,
+  err: PanelRequestRejection,
+) {
+  return `Failed to ${operation} ${kind.name} #${number}: ${err instanceof Error ? err.message : String(err)}`;
+}
+
+function useDetailPanel<T>(
+  params: DetailPanelParams<T>,
+  api: IDockviewPanelProps<DetailPanelParams<T>>["api"],
+  kind: DetailPanelKind<T>,
+) {
+  const path = detailPanelPath(params, kind);
+  const number = params.number;
+  const [item, setItem] = useState<T | null>(params.data === undefined ? null : params.data);
+  const [loading, setLoading] = useState(path !== null && params.data === undefined);
+  const [loadError, setLoadError] = useState<string | null>(null);
 
   useEffect(() => {
     let active = true;
-    if (!issue && params.owner && params.repoName && params.number) {
-      setLoading(true);
-      fetch(`/api/github/repos/${params.owner}/${params.repoName}/issues`)
-        .then((r) => r.json())
-        .then((issues) => {
-          if (!active) return;
-          const match = issues.find((i: any) => i.number === params.number);
-          if (match) {
-            setIssue(match);
-            api.updateParameters({ data: match });
-          }
-        })
-        .finally(() => {
-          if (active) setLoading(false);
-        });
+    if (path === null) {
+      setLoading(false);
+      return;
     }
+    setLoading(true);
+    setLoadError(null);
+    void fetchPanelItem(path, kind, "endpoint")
+      .then((data) => {
+        if (active) {
+          setItem(data);
+          api.updateParameters({ data });
+        }
+      })
+      .catch((err: PanelRequestRejection) => {
+        if (active) {
+          setLoadError(panelError(kind, number, "load", err));
+        }
+      })
+      .finally(() => {
+        if (active) {
+          setLoading(false);
+        }
+      });
     return () => {
       active = false;
     };
-  }, [params.owner, params.repoName, params.number, issue, api]);
+  }, [path, number, kind, api]);
+
+  async function refresh() {
+    if (path === null) {
+      return;
+    }
+    try {
+      const data = await fetchPanelItem(path, kind, "refresh");
+      setItem(data);
+      api.updateParameters({ data });
+    } catch (err) {
+      setLoadError(panelError(kind, number, "refresh", err));
+    }
+  }
+
+  return { hasParams: path !== null, item, loading, loadError, refresh };
+}
+
+function DockviewIssueWrapper({ params, api }: IDockviewPanelProps<DetailPanelParams<Issue>>) {
+  const {
+    hasParams,
+    item: issue,
+    loading,
+    loadError,
+    refresh,
+  } = useDetailPanel(params, api, issuePanelKind);
+
+  if (!hasParams) {
+    return (
+      <div className="flex items-center justify-center h-full text-xs text-gray-500 bg-[#1e1e1e]">
+        Issue panel parameters are incomplete.
+      </div>
+    );
+  }
 
   if (loading) {
     return (
@@ -62,10 +188,18 @@ function DockviewIssueWrapper({ params, api }: IDockviewPanelProps<{ owner?: str
     );
   }
 
+  if (loadError !== null) {
+    return (
+      <div className="flex items-center justify-center h-full text-xs text-red-400 bg-[#1e1e1e] px-4 text-center">
+        {loadError}
+      </div>
+    );
+  }
+
   if (!issue) {
     return (
-      <div className="flex items-center justify-center h-full text-xs text-red-500 bg-[#1e1e1e]">
-        Failed loading item details. Please check the network connectivity or Git status.
+      <div className="flex items-center justify-center h-full text-xs text-gray-500 bg-[#1e1e1e]">
+        No issue details are available for this panel.
       </div>
     );
   }
@@ -75,45 +209,27 @@ function DockviewIssueWrapper({ params, api }: IDockviewPanelProps<{ owner?: str
       owner={params.owner!}
       repoName={params.repoName!}
       issue={issue}
-      onRefreshItem={async () => {
-        const res = await fetch(`/api/github/repos/${params.owner}/${params.repoName}/issues`);
-        const issues = await res.json();
-        const match = issues.find((i: any) => i.number === params.number);
-        if (match) {
-          setIssue(match);
-          api.updateParameters({ data: match });
-        }
-      }}
+      onRefreshItem={refresh}
     />
   );
 }
 
-function DockviewPRWrapper({ params, api }: IDockviewPanelProps<{ owner?: string; repoName?: string; number?: number; data?: any }>) {
-  const [pr, setPr] = useState<any>(params.data);
-  const [loading, setLoading] = useState(!params.data);
+function DockviewPRWrapper({ params, api }: IDockviewPanelProps<DetailPanelParams<PullRequest>>) {
+  const {
+    hasParams,
+    item: pr,
+    loading,
+    loadError,
+    refresh,
+  } = useDetailPanel(params, api, prPanelKind);
 
-  useEffect(() => {
-    let active = true;
-    if (!pr && params.owner && params.repoName && params.number) {
-      setLoading(true);
-      fetch(`/api/github/repos/${params.owner}/${params.repoName}/prs`)
-        .then((r) => r.json())
-        .then((prs) => {
-          if (!active) return;
-          const match = prs.find((p: any) => p.number === params.number);
-          if (match) {
-            setPr(match);
-            api.updateParameters({ data: match });
-          }
-        })
-        .finally(() => {
-          if (active) setLoading(false);
-        });
-    }
-    return () => {
-      active = false;
-    };
-  }, [params.owner, params.repoName, params.number, pr, api]);
+  if (!hasParams) {
+    return (
+      <div className="flex items-center justify-center h-full text-xs text-gray-500 bg-[#1e1e1e]">
+        Pull request panel parameters are incomplete.
+      </div>
+    );
+  }
 
   if (loading) {
     return (
@@ -124,10 +240,18 @@ function DockviewPRWrapper({ params, api }: IDockviewPanelProps<{ owner?: string
     );
   }
 
+  if (loadError !== null) {
+    return (
+      <div className="flex items-center justify-center h-full text-xs text-red-400 bg-[#1e1e1e] px-4 text-center">
+        {loadError}
+      </div>
+    );
+  }
+
   if (!pr) {
     return (
-      <div className="flex items-center justify-center h-full text-xs text-red-500 bg-[#1e1e1e]">
-        Failed loading item details. Please check the network connectivity or Git status.
+      <div className="flex items-center justify-center h-full text-xs text-gray-500 bg-[#1e1e1e]">
+        No pull request details are available for this panel.
       </div>
     );
   }
@@ -137,26 +261,15 @@ function DockviewPRWrapper({ params, api }: IDockviewPanelProps<{ owner?: string
       owner={params.owner!}
       repoName={params.repoName!}
       pr={pr}
-      onRefreshItem={async () => {
-        const res = await fetch(`/api/github/repos/${params.owner}/${params.repoName}/prs`);
-        const prs = await res.json();
-        const match = prs.find((p: any) => p.number === params.number);
-        if (match) {
-          setPr(match);
-          api.updateParameters({ data: match });
-        }
-      }}
+      onRefreshItem={refresh}
     />
   );
 }
 
 export default function App() {
   const dockviewApiRef = useRef<DockviewApi | null>(null);
-
-  // Navigation / Layout views
   const [activeView, setActiveView] = useState<"explorer" | "sync" | "settings">("explorer");
   const [sidebarOpen, setSidebarOpen] = useState(true);
-  const [centerViewType, setCenterViewType] = useState<"explorer" | "dashboard">("explorer");
 
   const handleToggleView = (view: "explorer" | "sync" | "settings") => {
     if (activeView === view) {
@@ -166,41 +279,26 @@ export default function App() {
       setSidebarOpen(true);
     }
   };
-
-  // GitHub items list states
   const [repos, setRepos] = useState<Repo[]>([]);
+  const reposRef = useRef<Repo[]>([]);
   const [projectTags, setProjectTags] = useState<ProjectTag[]>([]);
   const projectTagsRef = useRef<ProjectTag[]>([]);
-  const projectMutationQueueRef = useRef<QueuedProjectMutation[]>([]);
-  const projectMutationFlushActiveRef = useRef(false);
-  const projectMutationFlushTimerRef = useRef<number | null>(null);
-  const [projectMutationNotifications, setProjectMutationNotifications] = useState<ProjectMutationNotification[]>([]);
+  const [projectMutationNotifications, setProjectMutationNotifications] = useState<
+    ProjectMutationNotification[]
+  >([]);
+  const [isInitialRepoLoadRunning, setIsInitialRepoLoadRunning] = useState(false);
   const [syncTimestamps, setSyncTimestamps] = useState<Record<string, string>>({});
   const [isSyncing, setIsSyncing] = useState<Record<string, boolean>>({});
   const [selectedProjectFilter, setSelectedProjectFilter] = useState<string>("all");
   const [activeRepoFullName, setActiveRepoFullName] = useState<string | null>(null);
   const [activeProjectDashboardId, setActiveProjectDashboardId] = useState<string | null>(null);
-
-  // Auth / verification states
   const [isTokenConfigured, setIsTokenConfigured] = useState(false);
-  const [githubUser, setGithubUser] = useState<any | null>(null);
+  const [githubUser, setGithubUser] = useState<User | null>(null);
   const [rateLimit, setRateLimit] = useState<RateLimit>({ limit: 60, remaining: 60, reset: 0 });
-
-  // Sync actions terminal log items
   const [syncLogs, setSyncLogs] = useState<SyncLog[]>([]);
-
-  // Active workspace tabs
   const [activeTabId, setActiveTabId] = useState<string>("welcome");
-
-  // Multi-item details loading on demand
-  const [activeIssue, setActiveIssue] = useState<{ owner: string; repo: string; data: Issue } | null>(null);
-  const [activePR, setActivePR] = useState<{ owner: string; repo: string; data: PullRequest } | null>(null);
-
-  // Global actions loading block
   const [isSyncingGlobal, setIsSyncingGlobal] = useState(false);
   const [isCommandPaletteOpen, setIsCommandPaletteOpen] = useState(false);
-
-  // Keyboard shortcut listener for opening the command palette.
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
       if ((e.ctrlKey || e.metaKey) && e.key === "p") {
@@ -212,351 +310,351 @@ export default function App() {
     return () => window.removeEventListener("keydown", handleKeyDown);
   }, []);
 
-  // Init fetch: config verify, repos list, projects metadata and sync logs
   useEffect(() => {
-    bootstrapWorkspace();
-  }, []);
+    reposRef.current = repos;
+  }, [repos]);
 
   useEffect(() => {
     projectTagsRef.current = projectTags;
   }, [projectTags]);
 
-  const bootstrapWorkspace = async () => {
-    try {
-      // 1) Verify API config settings
-      const configRes = await fetch("/api/github/config");
-      const config = await configRes.json();
-      setIsTokenConfigured(config.configured);
-      setGithubUser(config.user);
-
-      // 2) Load core repos list
-      await fetchRepos();
-
-      // 3) Pull developer sync logs & limits
-      await refreshSyncDiagnostics();
-    } catch (err) {
-      console.error("Workspace boot process error", err);
-    }
-  };
-
-  const fetchRepos = async () => {
+  const fetchRepos = useCallback(async () => {
     try {
       const res = await fetch("/api/github/repos");
-      const data = await res.json();
-      if (data.repos) {
-        setRepos(data.repos);
-      }
-      
-      setProjectTags(data.projectTags);
-
-      if (data.syncTimestamps) {
-        setSyncTimestamps(data.syncTimestamps);
-      }
-      if (data.rateLimit) {
-        setRateLimit(data.rateLimit);
-      }
+      const data = await readPayload(res, ReposResponseSchema);
+      setRepos(data.repos);
+      setProjectTags(deriveProjectTagsFromWorkspaceRepos(data.repos));
+      setSyncTimestamps(data.syncTimestamps);
+      setRateLimit(data.rateLimit);
     } catch (err) {
       console.error("Error gathering repos", err);
     }
-  };
+  }, []);
 
-  const refreshSyncDiagnostics = async () => {
+  const refreshSyncDiagnostics = useCallback(async () => {
     try {
       const logsRes = await fetch("/api/github/sync-logs");
-      const logs = await logsRes.json();
+      const logs = await readPayload(logsRes, z.array(SyncLogSchema));
       setSyncLogs(logs);
 
       const limitsRes = await fetch("/api/github/rate-limit_status");
-      const limit = await limitsRes.json();
+      const limit = await readPayload(limitsRes, RateLimitSchema);
       setRateLimit(limit);
     } catch (err) {
       console.error("Error refreshing sync diagnostics and rate limits", err);
     }
-  };
+  }, []);
 
-  // Perform force incremental GET syncing for a repo using Server-side ETags
-  const handleForceSyncRepo = async (owner: string, repoName: string) => {
-    const fullName = `${owner}/${repoName}`;
-    setIsSyncing((prev) => ({ ...prev, [fullName]: true }));
-
+  const bootstrapWorkspace = useCallback(async () => {
     try {
-      const res = await fetch(`/api/github/repos/${owner}/${repoName}/sync`, { method: "POST" });
-      const data = await res.json();
-      if (data.success) {
-        setSyncTimestamps((prev) => ({ ...prev, [fullName]: data.lastSynced }));
-        // Reload list to populate cached changes
-        await fetchRepos();
-      }
-    } catch (err) {
-      console.error("Single sync trigger failure", err);
-    } finally {
-      setIsSyncing((prev) => ({ ...prev, [fullName]: false }));
+      const configRes = await fetch("/api/github/config");
+      const config = await readPayload(configRes, ConfigResponseSchema);
+      setIsTokenConfigured(config.configured);
+      setGithubUser(config.user);
+      setIsInitialRepoLoadRunning(true);
+      await fetchRepos();
+      setIsInitialRepoLoadRunning(false);
       await refreshSyncDiagnostics();
+    } catch (err) {
+      console.error("Workspace boot process error", err);
     }
-  };
+  }, [fetchRepos, refreshSyncDiagnostics]);
+  const handleForceSyncRepo = useCallback(
+    async (owner: string, repoName: string) => {
+      const fullName = `${owner}/${repoName}`;
+      setIsSyncing((prev) => ({ ...prev, [fullName]: true }));
 
-  // Trigger full delta scan of workspace
-  const handleGlobalSync = async () => {
+      try {
+        const res = await fetch(`/api/github/repos/${owner}/${repoName}/sync`, { method: "POST" });
+        const data = await readPayload(res, SyncResponseSchema);
+        setSyncTimestamps((prev) => ({ ...prev, [fullName]: data.lastSynced }));
+        await fetchRepos();
+      } catch (err) {
+        console.error("Single sync trigger failure", err);
+      } finally {
+        setIsSyncing((prev) => ({ ...prev, [fullName]: false }));
+        await refreshSyncDiagnostics();
+      }
+    },
+    [fetchRepos, refreshSyncDiagnostics],
+  );
+  const handleGlobalSync = useCallback(async () => {
     setIsSyncingGlobal(true);
     try {
       for (const repo of repos) {
         await handleForceSyncRepo(repo.owner.login, repo.name);
       }
-    } catch {
-      // Done
     } finally {
       setIsSyncingGlobal(false);
     }
-  };
+  }, [repos, handleForceSyncRepo]);
+  const handleOpenTab = useCallback(
+    (
+      id: string,
+      type: Tab["type"],
+      title: string,
+      owner?: string,
+      repo?: string,
+      number?: number,
+      extraParams?: Partial<DockPanelParams>,
+    ) => {
+      setActiveTabId(id);
 
-  // OPEN standard editor tab
-  const handleOpenTab = (
-    id: string,
-    type: Tab["type"],
-    title: string,
-    owner?: string,
-    repo?: string,
-    number?: number
-  ) => {
-    setActiveTabId(id);
+      if (dockviewApiRef.current) {
+        const panel = dockviewApiRef.current.getPanel(id);
+        if (panel) {
+          panel.api.setActive();
+        } else {
+          let targetComponent: string = type;
+          if (type === "welcome") {
+            targetComponent = id === "welcome" ? "welcome" : "explorer";
+          }
+          const panels = dockviewApiRef.current.panels;
+          const existingPanel = panels[0];
 
-    if (dockviewApiRef.current) {
-      const panel = dockviewApiRef.current.getPanel(id);
-      if (panel) {
-        panel.api.setActive();
-      } else {
-        let targetComponent: string = type;
-        if (type === "welcome") {
-          targetComponent = id === "welcome" ? "welcome" : "explorer";
+          dockviewApiRef.current.addPanel({
+            id,
+            title,
+            component: targetComponent,
+            params: { id, type, title, owner, repoName: repo, number, ...extraParams },
+            position:
+              existingPanel !== undefined
+                ? { referencePanel: existingPanel.id, direction: "within" }
+                : undefined,
+          });
         }
+      }
+    },
+    [],
+  );
 
-        // Find an existing editor panel as reference to group things in the editor tab group
-        const panels = dockviewApiRef.current.panels;
-        const existingPanel = panels[0];
+  const handleOpenRepo = useCallback(
+    (repoFullName: string) => {
+      const repo = reposRef.current.find((item) => item.full_name === repoFullName);
+      if (!repo) {
+        throw new Error(`Repository ${repoFullName} was not found.`);
+      }
+      setActiveRepoFullName(repoFullName);
+      setActiveProjectDashboardId(null);
+      handleOpenTab(
+        `repo-dashboard-${repoFullName.replace(/\//g, "-")}`,
+        "welcome",
+        repo.name,
+        undefined,
+        undefined,
+        undefined,
+        { explorerMode: "repo", repoFullName },
+      );
+    },
+    [handleOpenTab],
+  );
 
-        dockviewApiRef.current.addPanel({
-          id,
-          title,
-          component: targetComponent,
-          params: { id, type, title, owner, repoName: repo, number },
-          position: existingPanel
-            ? { referencePanel: existingPanel.id, direction: "within" }
-            : undefined,
+  const handleOpenProject = useCallback(
+    (projectId: string) => {
+      const project = projectTagsRef.current.find((item) => item.id === projectId);
+      if (!project) {
+        throw new Error(`Project ${projectId} was not found.`);
+      }
+      setActiveProjectDashboardId(projectId);
+      setActiveRepoFullName(null);
+      handleOpenTab(
+        `project-dashboard-${projectId}`,
+        "welcome",
+        project.name,
+        undefined,
+        undefined,
+        undefined,
+        { explorerMode: "project", projectId },
+      );
+    },
+    [handleOpenTab],
+  );
+
+  const handleOpenRepositoryExplorer = useCallback(() => {
+    setActiveRepoFullName(null);
+    setActiveProjectDashboardId(null);
+    handleOpenTab(
+      "repositories-dashboard",
+      "welcome",
+      "Repositories",
+      undefined,
+      undefined,
+      undefined,
+      { explorerMode: "repositories" },
+    );
+  }, [handleOpenTab]);
+
+  const handleOpenProjectsDashboard = useCallback(() => {
+    setActiveRepoFullName(null);
+    setActiveProjectDashboardId(null);
+    handleOpenTab("projects-dashboard", "welcome", "Projects", undefined, undefined, undefined, {
+      explorerMode: "projects",
+    });
+  }, [handleOpenTab]);
+
+  const updateProjectNotification = useCallback(
+    (id: string, patch: Partial<ProjectMutationNotification>) => {
+      setProjectMutationNotifications((current) =>
+        current.map((item) => (item.id === id ? { ...item, ...patch } : item)),
+      );
+    },
+    [],
+  );
+
+  const removeProjectNotification = useCallback((id: string) => {
+    setProjectMutationNotifications((current) => current.filter((item) => item.id !== id));
+  }, []);
+
+  const runProjectMutation = useCallback(
+    async (label: string, execute: () => Promise<void>) => {
+      const id = crypto.randomUUID();
+      setProjectMutationNotifications((current) => [
+        ...current,
+        { id, label, status: "queued", detail: "Queued" },
+      ]);
+      updateProjectNotification(id, { status: "saving", detail: "Saving" });
+
+      try {
+        await execute();
+        updateProjectNotification(id, { status: "saved", detail: "Saved" });
+        window.setTimeout(() => removeProjectNotification(id), 1800);
+      } catch (error) {
+        updateProjectNotification(id, {
+          status: "error",
+          detail: error instanceof Error ? error.message : "Project update failed",
         });
       }
-    }
-  };
+    },
+    [updateProjectNotification, removeProjectNotification],
+  );
 
-  const handleOpenRepo = (repoFullName: string) => {
-    setActiveRepoFullName(repoFullName);
-    setActiveProjectDashboardId(null);
-    handleOpenTab("explorer", "welcome", "Repositories");
-  };
+  const replaceRepoTopics = useCallback(
+    async (repoFullName: string, nextTopics: string[]) => {
+      const repo = repos.find((item) => item.full_name === repoFullName);
+      if (!repo) {
+        throw new Error(`Repository ${repoFullName} was not found.`);
+      }
 
-  const handleOpenProject = (projectId: string) => {
-    const project = projectTagsRef.current.find((item) => item.id === projectId);
-    if (!project) {
-      throw new Error(`Project ${projectId} was not found.`);
-    }
-    setActiveProjectDashboardId(projectId);
-    setActiveRepoFullName(null);
-    handleOpenTab("explorer", "welcome", "Repositories");
-  };
-
-  const handleOpenRepositoryExplorer = () => {
-    setActiveRepoFullName(null);
-    setActiveProjectDashboardId(null);
-    handleOpenTab("explorer", "welcome", "Repositories");
-  };
-
-  const updateProjectNotification = (id: string, patch: Partial<ProjectMutationNotification>) => {
-    setProjectMutationNotifications((current) => current.map((item) => item.id === id ? { ...item, ...patch } : item));
-  };
-
-  const removeProjectNotification = (id: string) => {
-    setProjectMutationNotifications((current) => current.filter((item) => item.id !== id));
-  };
-
-  const flushProjectMutations = async () => {
-    if (projectMutationFlushActiveRef.current || projectMutationQueueRef.current.length === 0) {
-      return;
-    }
-
-    projectMutationFlushActiveRef.current = true;
-    const batch = projectMutationQueueRef.current.splice(0);
-    batch.forEach((mutation) => updateProjectNotification(mutation.id, { status: "saving", detail: "Saving" }));
-
-    try {
-      const updatedTags = batch.reduce(
-        (currentTags, mutation) => mutation.computeNextTags(currentTags),
-        projectTagsRef.current
-      );
-      const res = await fetch("/api/github/projects", {
-        method: "POST",
+      const res = await fetch(`/api/github/repos/${repo.owner.login}/${repo.name}/topics`, {
+        method: "PUT",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ tags: updatedTags })
+        body: JSON.stringify({ topics: nextTopics }),
       });
       if (!res.ok) {
-        throw new Error(`Project update failed with HTTP ${res.status}`);
+        throw new Error(`Topic update failed with HTTP ${res.status}`);
       }
-      const data = await res.json();
-      const canonicalTags = data.projectTags as ProjectTag[];
-      projectTagsRef.current = canonicalTags;
-      setProjectTags(canonicalTags);
-      void refreshSyncDiagnostics();
-      batch.forEach((mutation) => {
-        updateProjectNotification(mutation.id, { status: "saved", detail: "Saved" });
-        window.setTimeout(() => removeProjectNotification(mutation.id), 1800);
+
+      await readPayload(res, TopicsResponseSchema);
+      await fetchRepos();
+      await refreshSyncDiagnostics();
+    },
+    [repos, fetchRepos, refreshSyncDiagnostics],
+  );
+  const handleAddProjectTag = useCallback(
+    (tagName: string, repoFullName: string) => {
+      const repo = repos.find((item) => item.full_name === repoFullName);
+      if (!repo) {
+        throw new Error(`Repository ${repoFullName} was not found.`);
+      }
+      const topic = normalizeProjectTopicName(tagName);
+      if (repo.topics.includes(topic)) {
+        return;
+      }
+
+      void runProjectMutation(`Add ${repoFullName} to ${topic}`, async () => {
+        await replaceRepoTopics(
+          repoFullName,
+          [...repo.topics, topic].sort((left, right) => left.localeCompare(right)),
+        );
       });
-    } catch (error) {
-      batch.forEach((mutation) => {
-        updateProjectNotification(mutation.id, {
-          status: "error",
-          detail: error instanceof Error ? error.message : "Project update failed"
-        });
+    },
+    [repos, runProjectMutation, replaceRepoTopics],
+  );
+
+  const handleRemoveRepoFromTag = useCallback(
+    (tagId: string, repoFullName: string) => {
+      const tag = projectTagsRef.current.find((item) => item.id === tagId);
+      if (!tag) {
+        throw new Error(`Project ${tagId} was not found.`);
+      }
+      const repo = repos.find((item) => item.full_name === repoFullName);
+      if (!repo) {
+        throw new Error(`Repository ${repoFullName} was not found.`);
+      }
+
+      void runProjectMutation(`Remove ${repoFullName} from ${tag.name}`, async () => {
+        await replaceRepoTopics(
+          repoFullName,
+          repo.topics.filter((topic) => topic !== tag.id),
+        );
       });
-    } finally {
-      projectMutationFlushActiveRef.current = false;
-      if (projectMutationQueueRef.current.length > 0) {
-        scheduleProjectMutationFlush();
+    },
+    [repos, runProjectMutation, replaceRepoTopics],
+  );
+
+  const handleCreateProjectWithRepo = useCallback(
+    (name: string, repoFullName: string) => {
+      const topic = normalizeProjectTopicName(name);
+      handleAddProjectTag(topic, repoFullName);
+    },
+    [handleAddProjectTag],
+  );
+
+  const handleDeleteProjectTag = useCallback(
+    (tagId: string) => {
+      const tag = projectTagsRef.current.find((item) => item.id === tagId);
+      if (!tag) {
+        throw new Error(`Project ${tagId} was not found.`);
       }
-    }
-  };
-
-  const scheduleProjectMutationFlush = () => {
-    if (projectMutationFlushTimerRef.current !== null || projectMutationFlushActiveRef.current) {
-      return;
-    }
-    projectMutationFlushTimerRef.current = window.setTimeout(() => {
-      projectMutationFlushTimerRef.current = null;
-      void flushProjectMutations();
-    }, 100);
-  };
-
-  const enqueueProjectMutation = (
-    label: string,
-    computeNextTags: (currentTags: ProjectTag[]) => ProjectTag[]
-  ) => {
-    const id = crypto.randomUUID();
-    projectMutationQueueRef.current.push({ id, label, computeNextTags });
-    setProjectMutationNotifications((current) => [
-      ...current,
-      { id, label, status: "queued", detail: "Queued" }
-    ]);
-    scheduleProjectMutationFlush();
-  };
-
-  // Metadata project tag assigning
-  const handleAddProjectTag = (tagName: string, repoFullName: string) => {
-    enqueueProjectMutation(`Add ${repoFullName} to ${tagName}`, (currentTags) =>
-      currentTags.map((tag) => {
-        if (tag.name === tagName) {
-          const alreadyHas = tag.repos.includes(repoFullName);
-          return {
-            ...tag,
-            repos: alreadyHas ? tag.repos : [...tag.repos, repoFullName]
-          };
+      if (selectedProjectFilter === tagId) {
+        setSelectedProjectFilter("all");
+      }
+      if (activeProjectDashboardId === tagId) {
+        setActiveProjectDashboardId(null);
+      }
+      void runProjectMutation(`Delete project ${tag.name}`, async () => {
+        const res = await fetch(`/api/github/projects/${tag.id}`, { method: "DELETE" });
+        if (!res.ok) {
+          throw new Error(`Project deletion failed with HTTP ${res.status}`);
         }
-        return tag;
-      })
-    );
-  };
-
-  const handleRemoveRepoFromTag = (tagId: string, repoFullName: string) => {
-    const tag = projectTagsRef.current.find((item) => item.id === tagId);
-    if (!tag) {
-      throw new Error(`Project ${tagId} was not found.`);
-    }
-    enqueueProjectMutation(`Remove ${repoFullName} from ${tag.name}`, (currentTags) =>
-      currentTags.map((tag) => {
-        if (tag.id === tagId) {
-          return {
-            ...tag,
-            repos: tag.repos.filter((r) => r !== repoFullName)
-          };
-        }
-        return tag;
-      })
-    );
-  };
-
-  // Project creation and deletion are command-palette actions.
-  const handleCreateProjectTag = (name: string, color: string) => {
-    enqueueProjectMutation(`Create project ${name}`, (currentTags) => [
-      ...currentTags,
-      {
-        id: `proj-${Date.now()}`,
-        name,
-        color,
-        repos: []
-      }
-    ]);
-  };
-
-  const handleCreateProjectWithRepo = (name: string, color: string, repoFullName: string) => {
-    enqueueProjectMutation(`Create project ${name}`, (currentTags) => [
-      ...currentTags,
-      {
-        id: `proj-${Date.now()}`,
-        name,
-        color,
-        repos: [repoFullName]
-      }
-    ]);
-  };
-
-  const handleDeleteProjectTag = (tagId: string) => {
-    const tag = projectTagsRef.current.find((item) => item.id === tagId);
-    if (!tag) {
-      throw new Error(`Project ${tagId} was not found.`);
-    }
-    if (selectedProjectFilter === tagId) {
-      setSelectedProjectFilter("all");
-    }
-    if (activeProjectDashboardId === tagId) {
-      setActiveProjectDashboardId(null);
-    }
-    enqueueProjectMutation(`Delete project ${tag.name}`, (currentTags) => currentTags.filter((item) => item.id !== tagId));
-  };
-
-  // Update tabs callback to trigger reloading active items when comment adds
-  const handleRefreshActiveItem = async () => {
-    await fetchRepos();
-    await refreshSyncDiagnostics();
-
-    if (activeIssue) {
-      const res = await fetch(`/api/github/repos/${activeIssue.owner}/${activeIssue.repo}/issues`);
-      const issues = await res.json();
-      const match = issues.find((i: any) => i.number === activeIssue.data.number);
-      if (match) {
-        setActiveIssue({ ...activeIssue, data: match });
-      }
-    }
-
-    if (activePR) {
-      const res = await fetch(`/api/github/repos/${activePR.owner}/${activePR.repo}/prs`);
-      const prs = await res.json();
-      const match = prs.find((p: any) => p.number === activePR.data.number);
-      if (match) {
-        setActivePR({ ...activePR, data: match });
-      }
-    }
-  };
+        await fetchRepos();
+        await refreshSyncDiagnostics();
+      });
+    },
+    [
+      selectedProjectFilter,
+      activeProjectDashboardId,
+      runProjectMutation,
+      fetchRepos,
+      refreshSyncDiagnostics,
+    ],
+  );
+  useEffect(() => {
+    void bootstrapWorkspace();
+  }, [bootstrapWorkspace]);
 
   const components = useMemo(() => {
     return {
-      welcome: () => (
-        <WelcomeDashboard />
+      welcome: WelcomeDashboard,
+      explorer: (props: IDockviewPanelProps<DockPanelParams>) => (
+        <RepositoryExplorer panelParams={props.params} />
       ),
-      explorer: () => (
-        <RepositoryExplorer />
-      ),
-      issue: (props: IDockviewPanelProps<{ owner?: string; repoName?: string; number?: number; data?: any }>) => (
-        <DockviewIssueWrapper {...props} />
-      ),
-      pr: (props: IDockviewPanelProps<{ owner?: string; repoName?: string; number?: number; data?: any }>) => (
-        <DockviewPRWrapper {...props} />
-      ),
+      issue: (
+        props: IDockviewPanelProps<{
+          owner?: string;
+          repoName?: string;
+          number?: number;
+          data?: Issue;
+        }>,
+      ) => <DockviewIssueWrapper {...props} />,
+      pr: (
+        props: IDockviewPanelProps<{
+          owner?: string;
+          repoName?: string;
+          number?: number;
+          data?: PullRequest;
+        }>,
+      ) => <DockviewPRWrapper {...props} />,
     };
   }, []);
 
@@ -572,144 +670,190 @@ export default function App() {
     event.api.onDidActivePanelChange((panel) => {
       if (panel) {
         setActiveTabId(panel.id);
-        if (panel.id.startsWith("issue-")) {
-          const params = panel.params;
-          if (params?.data) {
-            setActiveIssue({ owner: params.owner, repo: params.repoName, data: params.data });
-          }
-        } else if (panel.id.startsWith("pr-")) {
-          const params = panel.params;
-          if (params?.data) {
-            setActivePR({ owner: params.owner, repo: params.repoName, data: params.data });
-          }
-        }
       }
     });
   };
 
-  const contextValue = useMemo(() => ({
-    repos,
-    projectTags,
-    syncTimestamps,
-    isSyncing,
-    syncLogs,
-    rateLimit,
-    isTokenConfigured,
-    githubUser,
-    isSyncingGlobal,
-    selectedProjectFilter,
-    activeRepoFullName,
-    activeProjectDashboardId,
-    setSelectedProjectFilter,
-    openRepo: handleOpenRepo,
-    openProject: handleOpenProject,
-    openRepositoryExplorer: handleOpenRepositoryExplorer,
-    onGlobalRefresh: handleGlobalSync,
-    onAddProjectTag: handleAddProjectTag,
-    onCreateProjectTag: handleCreateProjectTag,
-    onCreateProjectWithRepo: handleCreateProjectWithRepo,
-    onRemoveRepoFromTag: handleRemoveRepoFromTag,
-    openTabs: handleOpenTab,
-  }), [
-    repos,
-    projectTags,
-    syncTimestamps,
-    isSyncing,
-    syncLogs,
-    rateLimit,
-    isTokenConfigured,
-    githubUser,
-    isSyncingGlobal,
-    selectedProjectFilter,
-    activeRepoFullName,
-    activeProjectDashboardId,
-  ]);
+  const contextValue = useMemo(
+    () => ({
+      repos,
+      projectTags,
+      syncTimestamps,
+      isSyncing,
+      syncLogs,
+      rateLimit,
+      isTokenConfigured,
+      githubUser,
+      isSyncingGlobal,
+      selectedProjectFilter,
+      activeRepoFullName,
+      activeProjectDashboardId,
+      setSelectedProjectFilter,
+      openRepo: handleOpenRepo,
+      openProject: handleOpenProject,
+      openRepositoryExplorer: handleOpenRepositoryExplorer,
+      openProjectsDashboard: handleOpenProjectsDashboard,
+      onGlobalRefresh: handleGlobalSync,
+      onAddProjectTag: handleAddProjectTag,
+      onCreateProjectWithRepo: handleCreateProjectWithRepo,
+      onRemoveRepoFromTag: handleRemoveRepoFromTag,
+      onDeleteProjectTag: handleDeleteProjectTag,
+      openTabs: handleOpenTab,
+    }),
+    [
+      repos,
+      projectTags,
+      syncTimestamps,
+      isSyncing,
+      syncLogs,
+      rateLimit,
+      isTokenConfigured,
+      githubUser,
+      isSyncingGlobal,
+      selectedProjectFilter,
+      activeRepoFullName,
+      activeProjectDashboardId,
+      handleOpenRepo,
+      handleOpenProject,
+      handleOpenRepositoryExplorer,
+      handleOpenProjectsDashboard,
+      handleGlobalSync,
+      handleAddProjectTag,
+      handleCreateProjectWithRepo,
+      handleRemoveRepoFromTag,
+      handleDeleteProjectTag,
+      handleOpenTab,
+    ],
+  );
 
   return (
     <WorkspaceContext.Provider value={contextValue}>
       <div className="w-screen h-screen flex flex-col bg-[#1e1e1e] overflow-hidden text-[#cccccc] font-sans">
-      {projectMutationNotifications.length > 0 && (
-        <div className="fixed right-4 bottom-4 z-[200] w-[360px] max-w-[calc(100vw-2rem)] space-y-2">
-          {projectMutationNotifications.map((notification) => (
-            <div
-              key={notification.id}
-              className={`border rounded bg-[#252526] shadow-xl px-3 py-2 text-xs ${
-                notification.status === "error"
-                  ? "border-red-800 text-red-200"
-                  : notification.status === "saved"
-                  ? "border-emerald-800 text-emerald-200"
-                  : "border-[#3e3e3e] text-gray-200"
-              }`}
-            >
-              <div className="font-semibold leading-snug break-words">{notification.label}</div>
-              <div className="mt-1 text-[11px] text-gray-400 break-words">{notification.detail}</div>
-            </div>
-          ))}
-        </div>
-      )}
-      
-      {/* 1. Main Workspace Body row */}
-      <div className="flex-1 flex min-h-0 overflow-hidden">
-        {/* 1.1 Left Vertical VSCode Utility Activity Bar */}
-        <VSCodeActivityBar
-          activeView={activeView}
-          setActiveView={handleToggleView}
-          isTokenConfigured={isTokenConfigured}
-          sidebarOpen={sidebarOpen}
-        />
-
-        {/* 1.2 VSCode Left Sidebar - Fixed size outside custom dockview grid */}
-        {sidebarOpen && (
-          <div className="w-[280px] shrink-0 border-r border-[#2d2d2d] bg-[#252526] h-full flex flex-col min-w-0">
-            <VSCodeSidebar
-              activeView={activeView}
-              repos={repos}
-              projectTags={projectTags}
-              syncTimestamps={syncTimestamps}
-              isSyncing={isSyncing}
-              onSelectIssue={(owner, repo, data) => handleOpenTab(`issue-${owner}-${repo}-${data.number}`, "issue", `#${data.number}: ${data.title}`, owner, repo, data.number)}
-              onSelectPR={(owner, repo, data) => handleOpenTab(`pr-${owner}-${repo}-${data.number}`, "pr", `PR #${data.number}: ${data.title}`, owner, repo, data.number)}
-              onAddProjectTag={handleAddProjectTag}
-              onCreateProjectTag={handleCreateProjectTag}
-              onCreateProjectWithRepo={handleCreateProjectWithRepo}
-              onRemoveRepoFromTag={handleRemoveRepoFromTag}
-              openRepo={handleOpenRepo}
-              openProject={handleOpenProject}
-              openTabs={handleOpenTab}
-              activeTabId={activeTabId}
-              onClose={() => setSidebarOpen(false)}
-              selectedProjectFilter={selectedProjectFilter}
-              activeProjectDashboardId={activeProjectDashboardId}
-              onSelectProjectFilter={setSelectedProjectFilter}
-            />
+        {(isInitialRepoLoadRunning || projectMutationNotifications.length > 0) && (
+          <div className="fixed right-4 bottom-4 z-[200] w-[360px] max-w-[calc(100vw-2rem)] space-y-2">
+            {isInitialRepoLoadRunning && (
+              <div
+                data-testid="initial-repo-loading-toast"
+                className="border rounded bg-[#252526] shadow-xl px-3 py-2 text-xs border-[#3e3e3e] text-gray-200"
+              >
+                <div className="flex items-start gap-2">
+                  <RefreshCw size={13} className="mt-0.5 shrink-0 animate-spin text-[#007acc]" />
+                  <div className="min-w-0">
+                    <div className="font-semibold leading-snug break-words">
+                      Loading repositories
+                    </div>
+                    <div className="mt-1 text-[11px] text-gray-400 break-words">
+                      Reading live GitHub repository index
+                    </div>
+                  </div>
+                </div>
+              </div>
+            )}
+            {projectMutationNotifications.map((notification) => (
+              <div
+                key={notification.id}
+                className={`border rounded bg-[#252526] shadow-xl px-3 py-2 text-xs ${
+                  notification.status === "error"
+                    ? "border-red-800 text-red-200"
+                    : notification.status === "saved"
+                      ? "border-emerald-800 text-emerald-200"
+                      : "border-[#3e3e3e] text-gray-200"
+                }`}
+              >
+                <div className="flex items-start gap-2">
+                  {notification.status === "queued" || notification.status === "saving" ? (
+                    <RefreshCw size={13} className="mt-0.5 shrink-0 animate-spin text-[#007acc]" />
+                  ) : null}
+                  <div className="min-w-0">
+                    <div className="font-semibold leading-snug break-words">
+                      {notification.label}
+                    </div>
+                    <div className="mt-1 text-[11px] text-gray-400 break-words">
+                      {notification.detail}
+                    </div>
+                  </div>
+                </div>
+              </div>
+            ))}
           </div>
         )}
 
-        <div className="flex-1 min-h-0 relative">
-          <DockviewReact
-            components={components}
-            onReady={onReady}
-            className="dockview-theme-abyss"
+        <div className="flex-1 flex min-h-0 overflow-hidden">
+          <VSCodeActivityBar
+            activeView={activeView}
+            setActiveView={handleToggleView}
+            isTokenConfigured={isTokenConfigured}
+            sidebarOpen={sidebarOpen}
           />
+
+          {sidebarOpen && (
+            <div className="w-[280px] shrink-0 border-r border-[#2d2d2d] bg-[#252526] h-full flex flex-col min-w-0">
+              <VSCodeSidebar
+                activeView={activeView}
+                repos={repos}
+                projectTags={projectTags}
+                syncTimestamps={syncTimestamps}
+                onSelectIssue={(owner, repo, data) =>
+                  handleOpenTab(
+                    `issue-${owner}-${repo}-${data.number}`,
+                    "issue",
+                    `#${data.number}: ${data.title}`,
+                    owner,
+                    repo,
+                    data.number,
+                  )
+                }
+                onSelectPR={(owner, repo, data) =>
+                  handleOpenTab(
+                    `pr-${owner}-${repo}-${data.number}`,
+                    "pr",
+                    `PR #${data.number}: ${data.title}`,
+                    owner,
+                    repo,
+                    data.number,
+                  )
+                }
+                onAddProjectTag={handleAddProjectTag}
+                onCreateProjectWithRepo={handleCreateProjectWithRepo}
+                onRemoveRepoFromTag={handleRemoveRepoFromTag}
+                onDeleteProjectTag={handleDeleteProjectTag}
+                openRepo={handleOpenRepo}
+                openProject={handleOpenProject}
+                openProjectsDashboard={handleOpenProjectsDashboard}
+                openRepositoryExplorer={handleOpenRepositoryExplorer}
+                openTabs={handleOpenTab}
+                activeTabId={activeTabId}
+                onClose={() => setSidebarOpen(false)}
+                selectedProjectFilter={selectedProjectFilter}
+                activeProjectDashboardId={activeProjectDashboardId}
+              />
+            </div>
+          )}
+
+          <div className="flex-1 min-h-0 relative">
+            <DockviewReact
+              components={components}
+              onReady={onReady}
+              className="dockview-theme-abyss"
+            />
+          </div>
         </div>
-    </div>
 
-      <CommandPalette
-        isOpen={isCommandPaletteOpen}
-        onClose={() => setIsCommandPaletteOpen(false)}
-        projectTags={projectTags}
-        repos={repos}
-        onToggleSidebar={() => setSidebarOpen(prev => !prev)}
-        onToggleExplorer={() => handleOpenTab("explorer", "welcome", "Repository Explorer")}
-        onSelectProjectFilter={setSelectedProjectFilter}
-        onCreateProjectTag={handleCreateProjectTag}
-        onDeleteProjectTag={handleDeleteProjectTag}
-        onGlobalRefresh={handleGlobalSync}
-        onSwitchSidebarView={setActiveView}
-        openTabs={handleOpenTab}
-      />
-
-    </div>
+        <CommandPalette
+          isOpen={isCommandPaletteOpen}
+          onClose={() => setIsCommandPaletteOpen(false)}
+          projectTags={projectTags}
+          onToggleSidebar={() => setSidebarOpen((prev) => !prev)}
+          onToggleExplorer={() => handleOpenTab("explorer", "welcome", "Repository Explorer")}
+          onSelectProjectFilter={setSelectedProjectFilter}
+          onDeleteProjectTag={handleDeleteProjectTag}
+          onGlobalRefresh={() => {
+            void handleGlobalSync();
+          }}
+          onSwitchSidebarView={setActiveView}
+          openTabs={handleOpenTab}
+        />
+      </div>
     </WorkspaceContext.Provider>
   );
 }

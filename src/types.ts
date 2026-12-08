@@ -1,3 +1,4 @@
+import type { CheckSuiteConclusion } from "./lib/checkSuiteState";
 import type { QCHealth } from "./lib/qcDoctor";
 
 export type { QCHealth };
@@ -28,11 +29,14 @@ export interface Repo {
   description: string;
   html_url: string;
   private: boolean;
+  archived: boolean;
   stargazers_count: number;
   language: string;
   owner: User;
   updated_at: string;
-  open_issues_count?: number;
+  latest_commit_at: string | null;
+  topics: string[];
+  open_issues_count: number;
 }
 
 export interface Issue {
@@ -57,18 +61,27 @@ export interface DiffFile {
 }
 
 export interface CIRun {
-  name: string;
+  name: string | null;
   status: string;
   elapsed: string;
-  conclusion?: string;
+  conclusion?: CheckSuiteConclusion;
   logs?: string;
+}
+
+export type SecurityClassState = { configured: true; open: number } | { configured: false };
+
+export interface SecurityAlerts {
+  dependabot: SecurityClassState;
+  codeScanning: SecurityClassState;
+  secretScanning: SecurityClassState;
+  totalOpen: number;
 }
 
 export interface CIStatus {
   state: "success" | "failure" | "pending";
   runs: CIRun[];
-  unresolved_threads_count: number;
-  security_alerts_count: number;
+  review_comment_count: number;
+  security_alerts: SecurityAlerts;
 }
 
 export interface LocalCheckoutStatus {
@@ -213,7 +226,7 @@ export interface RateLimit {
 }
 
 export interface Tab {
-  id: string; // e.g. "issue-facebook/react-101" or "pr-vitejs/vite-350" or "welcome" or "settings"
+  id: string;
   type: "welcome" | "issue" | "pr" | "settings";
   title: string;
   repoOwner?: string;

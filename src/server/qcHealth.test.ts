@@ -1,12 +1,11 @@
-import { afterEach, describe, expect, it } from "vitest";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { LocalCheckoutStatus } from "./localCheckouts";
+import { afterEach, describe, expect, it } from "vitest";
+import type { LocalCheckoutStatus } from "./localCheckouts";
+import type { CheckRunOutput, LocalDoctorCommand } from "./qcHealth";
 import {
   buildLocalDoctorCommand,
-  CheckRunOutput,
-  LocalDoctorCommand,
   resolveQCHealthForProjection,
   spawnCommandRunner,
 } from "./qcHealth";
@@ -108,14 +107,17 @@ function doctorPayload(root: string, globalStatus: string, installationState: st
         missing_paths: [],
       },
     },
-    findings: globalStatus === "current" ? [] : [
-      {
-        severity: "warning",
-        surface: "workflow_ref",
-        evidence: "review-pr.yml uses main; manifest requires release/v1",
-        remediation_commands: ["edit review-pr.yml to the required ref"],
-      },
-    ],
+    findings:
+      globalStatus === "current"
+        ? []
+        : [
+            {
+              severity: "warning",
+              surface: "workflow_ref",
+              evidence: "review-pr.yml uses main; manifest requires release/v1",
+              remediation_commands: ["edit review-pr.yml to the required ref"],
+            },
+          ],
     invalidation_inputs: [
       "target_head:0123456789abcdef0123456789abcdef01234567",
       `manifest_sha256:${"a".repeat(64)}`,
@@ -173,7 +175,9 @@ describe("resolveQCHealthForProjection", () => {
     const argvPath = join(root, "argv.json");
     const localPayload = doctorPayload(root, "current", "compliant");
     const staleCheckPayload = doctorPayload(root, "stale", "outdated");
-    const command = writeDoctorScript(root, `
+    const command = writeDoctorScript(
+      root,
+      `
 const fs = require("node:fs");
 const payload = ${JSON.stringify(JSON.stringify(localPayload))};
 const args = process.argv.slice(2);
@@ -184,14 +188,15 @@ if (targetIndex < 0 || args[targetIndex + 1] !== ${JSON.stringify(root)} || !arg
   process.exit(64);
 }
 process.stdout.write(payload);
-`);
+`,
+    );
 
     const qc = resolveQCHealthForProjection(
       "dzackgarza/github-dashboard",
       checkout(root),
       [checkRun(staleCheckPayload)],
       spawnCommandRunner,
-      command
+      command,
     );
 
     expect(qc.source).toBe("local_doctor");
@@ -203,18 +208,21 @@ process.stdout.write(payload);
   it("surfaces an unparseable local doctor result as unverifiable instead of using the check-run payload", () => {
     const root = tempPath("local-doctor-failure");
     const currentCheckPayload = doctorPayload(root, "current", "compliant");
-    const command = writeDoctorScript(root, `
+    const command = writeDoctorScript(
+      root,
+      `
 process.stdout.write("not json");
 process.stderr.write("doctor failed hard for ${root}");
 process.exit(17);
-`);
+`,
+    );
 
     const qc = resolveQCHealthForProjection(
       "dzackgarza/github-dashboard",
       checkout(root),
       [checkRun(currentCheckPayload)],
       spawnCommandRunner,
-      command
+      command,
     );
 
     expect(qc.source).toBe("local_doctor");
@@ -232,7 +240,7 @@ process.exit(17);
       "dzackgarza/github-dashboard",
       null,
       [checkRun(payload)],
-      spawnCommandRunner
+      spawnCommandRunner,
     );
 
     expect(qc.source).toBe("qc_doctor_check");

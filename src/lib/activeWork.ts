@@ -1,4 +1,4 @@
-import { QCDoctorGlobalStatus } from "./qcDoctor";
+import type { QCDoctorGlobalStatus } from "./qcDoctor";
 
 export type ResumeClassification =
   | "ready"
@@ -41,7 +41,10 @@ const CLOSING_KEYWORD_PATTERN = /\b(?:close[sd]?|fix(?:e[sd])?|resolve[sd]?)\b/i
 const ISSUE_TARGET_PATTERN =
   /https:\/\/github\.com\/([A-Za-z0-9_.-]+)\/([A-Za-z0-9_.-]+)\/issues\/(\d+)|([A-Za-z0-9_.-]+)\/([A-Za-z0-9_.-]+)#(\d+)|#(\d+)/g;
 
-export function extractClosingIssueReferences(body: string, defaultFullName: string): ClosingIssueReference[] {
+export function extractClosingIssueReferences(
+  body: string,
+  defaultFullName: string,
+): ClosingIssueReference[] {
   const [defaultOwner, defaultRepo] = defaultFullName.split("/");
   if (!defaultOwner || !defaultRepo) {
     throw new Error(`Default repository name must be owner/repo, got ${defaultFullName}`);

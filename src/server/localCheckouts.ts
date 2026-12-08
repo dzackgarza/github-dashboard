@@ -153,7 +153,7 @@ function selectGitHubRemote(worktreeRoot: string) {
   for (const remoteName of orderedRemoteNames) {
     const remoteUrl = runGit(worktreeRoot, ["remote", "get-url", remoteName]);
     const repositoryFullName = normalizeGitHubRemote(remoteUrl);
-    if (repositoryFullName) {
+    if (repositoryFullName !== null) {
       return { remoteName, remoteUrl, repositoryFullName };
     }
   }
@@ -162,7 +162,8 @@ function selectGitHubRemote(worktreeRoot: string) {
 }
 
 function listUnpushedCommits(worktreeRoot: string, upstream: string | null): UnpushedCommit[] {
-  const revisionRange = upstream ? ["HEAD", `^${upstream}`] : ["HEAD", "--not", "--remotes"];
+  const revisionRange =
+    upstream !== null ? ["HEAD", `^${upstream}`] : ["HEAD", "--not", "--remotes"];
   const output = runGit(worktreeRoot, ["log", ...revisionRange, "--format=%H%x09%s"]);
   if (!output) {
     return [];
@@ -181,7 +182,10 @@ export function inspectGitCheckout(path: string): LocalCheckoutStatus {
   const status = parseStatus(runGit(worktreeRoot, ["status", "--porcelain=v2", "--branch"]));
   const remote = selectGitHubRemote(worktreeRoot);
   const gitDir = resolveGitPath(worktreeRoot, runGit(worktreeRoot, ["rev-parse", "--git-dir"]));
-  const gitCommonDir = resolveGitPath(worktreeRoot, runGit(worktreeRoot, ["rev-parse", "--git-common-dir"]));
+  const gitCommonDir = resolveGitPath(
+    worktreeRoot,
+    runGit(worktreeRoot, ["rev-parse", "--git-common-dir"]),
+  );
   const detached = status.detached;
   const orphaned = !detached && status.upstream === null;
 
@@ -283,17 +287,24 @@ export function scanLocalCheckouts(scanRoots: string[]): LocalCheckoutInventory 
 }
 
 export function parseScanRootsConfig(value: string | undefined): string[] {
-  if (!value || value.trim().length === 0) {
-    throw new Error("GITHUB_DASHBOARD_SCAN_ROOTS is required and must contain at least one absolute path.");
+  if (value === undefined || value.trim().length === 0) {
+    throw new Error(
+      "GITHUB_DASHBOARD_SCAN_ROOTS is required and must contain at least one absolute path.",
+    );
   }
 
-  const roots = value.split(":").map((entry) => entry.trim()).filter(Boolean);
+  const roots = value
+    .split(":")
+    .map((entry) => entry.trim())
+    .filter(Boolean);
   if (roots.length === 0) {
-    throw new Error("GITHUB_DASHBOARD_SCAN_ROOTS is required and must contain at least one absolute path.");
+    throw new Error(
+      "GITHUB_DASHBOARD_SCAN_ROOTS is required and must contain at least one absolute path.",
+    );
   }
 
   const relativeRoot = roots.find((root) => !isAbsolute(root));
-  if (relativeRoot) {
+  if (relativeRoot !== undefined) {
     throw new Error(`GITHUB_DASHBOARD_SCAN_ROOTS entries must be absolute paths: ${relativeRoot}`);
   }
 
