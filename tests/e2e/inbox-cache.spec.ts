@@ -2189,17 +2189,15 @@ test("live review-thread projection distinguishes review-comment totals from unr
   const remaining = new Set(["resolved-with-comments", "unresolved"]);
   for await (const selection of liveOpenPullRequests(request)) {
     const threads = await compareLiveReviewThreads(request, selection);
-    const truth = await provePrTelemetry(request, selection);
-    if (truth.kind !== "available") {
+    const witness = threads.length > 0 ? "unresolved" : "resolved-with-comments";
+    if (!remaining.has(witness)) {
       continue;
     }
-    const witness =
-      threads.length > 0
-        ? "unresolved"
-        : truth.reviewCommentCount > 0
-          ? "resolved-with-comments"
-          : null;
-    if (witness === null || !remaining.has(witness)) {
+    const truth = await provePrTelemetry(request, selection);
+    if (
+      truth.kind !== "available" ||
+      (witness === "resolved-with-comments" && truth.reviewCommentCount === 0)
+    ) {
       continue;
     }
     await assertLiveThreadPresentation(page, selection, threads);
